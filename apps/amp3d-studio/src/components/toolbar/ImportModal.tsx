@@ -1,0 +1,257 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Camera, FileCode2, Layers, Upload, X } from 'lucide-react';
+import { OpenSchemDocumentSchema, type IngestProgress } from '@openschem/schema';
+import { useStudioStore } from '@/store/useStudioStore';
+import { savePointCloud } from '@/lib/pointCloudStore';
+import type { IngestWorkerRequest, IngestWorkerResponse } from '@/workers/ingest.worker';
+
+type ImportMode = 'plan' | 'photo' | 'depth' | 'json';
+
+async function fileToImageData(file: File): Promise<{
+  imageData: { width: number; height: number; data: Uint8ClampedArray };
+  dataUrl: string;
+}> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to decode image'));
+    el.src = dataUrl;
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  ctx.drawImage(img, 0, 0);
+  const raw = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+  return {
+    imageData: { width: raw.width, height: raw.height, data: raw.data },
+    dataUrl,
+  };
+}
+
+export function ImportModal() {
+  const open = useStudioStore((s) => s.importModalOpen);
+  const setOpen = useStudioStore((s) => s.setImportModalOpen);
+  const setDocument = useStudioStore((s) => s.setDocument);
+  const displayUnit = useStudioStore((s) => s.document.displayUnit);
+
+  const [mode, setMode] = useState<ImportMode>('plan');
+  const [progress, setProgress] = useState<IngestProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const workerRef = useRef<Worker | null>(null);
+
+  useEffect(() => {
+    if (!open && workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+      setProgress(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
+  if (!open) return null;
+
+  const handleFile = async (file: File) => {
+    setError(null);
+    setWarnings([]);
+
+    try {
+      if (mode === 'json' || file.name.endsWith('.openschem.json')) {
+        const text = await file.text();
+        const parsed = OpenSchemDocumentSchema.parse(JSON.parse(text));
+        setDocument(parsed, null);
+        setOpen(false);
+        return;
+      }
+
+      workerRef.current?.terminate();
+      const worker = new Worker(new URL('../../workers/ingest.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      workerRef.current = worker;
+
+      worker.onerror = (ev) => {
+        setError(ev.message || 'Worker failed during import');
+        setProgress(null);
+        worker.terminate();
+        if (workerRef.current === worker) workerRef.current = null;
+      };
+
+      worker.onmessage = async (ev: MessageEvent<IngestWorkerResponse>) => {
+        const msg = ev.data;
+        if (msg.type === 'progress') {
+          setProgress(msg.progress);
+        } else if (msg.type === 'result') {
+          if (msg.pointCloud && msg.document.reference?.pointCloudBinaryKey) {
+            await savePointCloud(msg.document.reference.pointCloudBinaryKey, msg.pointCloud);
+          }
+          setDocument(msg.document, msg.pointCloud ?? null);
+          setWarnings(msg.warnings);
+          setProgress(null);
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+          setOpen(false);
+        } else if (msg.type === 'error') {
+          setError(msg.message);
+          setProgress(null);
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+        }
+      };
+
+      if (mode === 'depth') {
+        const text = await file.text();
+        const bundle = JSON.parse(text);
+        const req: IngestWorkerRequest = {
+          type: 'depth',
+          bundle,
+          options: { documentName: file.name, displayUnit },
+        };
+        worker.postMessage(req);
+        return;
+      }
+
+      const { imageData, dataUrl } = await fileToImageData(file);
+      if (mode === 'plan') {
+        const req: IngestWorkerRequest = {
+          type: 'plan',
+          imageData,
+          dataUrl,
+          options: { documentName: file.name, displayUnit },
+        };
+        worker.postMessage(req);
+      } else if (mode === 'photo') {
+        const req: IngestWorkerRequest = {
+          type: 'photo',
+          imageData,
+          options: { documentName: file.name, displayUnit },
+        };
+        worker.postMessage(req);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed');
+      setProgress(null);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-base font-semibold text-slate-100">
+            Import Space into OpenSchem
+          </h2>
+          <button
+            onClick={() => setOpen(false)}
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Adapter Mode Selector */}
+        <div className="mb-4 grid grid-cols-4 gap-2 text-xs">
+          {[
+            { id: 'plan', label: '2D Plan', icon: Layers },
+            { id: 'photo', label: 'Room Photo', icon: Camera },
+            { id: 'depth', label: 'RGB-D JSON', icon: Upload },
+            { id: 'json', label: '.openschem', icon: FileCode2 },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = mode === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setMode(item.id as ImportMode)}
+                className={`flex flex-col items-center gap-1.5 rounded-lg border p-2.5 transition ${
+                  active
+                    ? 'border-sky-500 bg-sky-500/15 text-sky-300'
+                    : 'border-slate-700 bg-slate-800/50 text-slate-400 hover:border-slate-600'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Dropzone */}
+        <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-700 bg-slate-950/50 p-8 text-center transition hover:border-sky-500/70">
+          <Upload className="mb-2 h-7 w-7 text-sky-400" />
+          <span className="text-sm font-medium text-slate-200">
+            Click to choose a file or drop here
+          </span>
+          <span className="mt-1 text-xs text-slate-400">
+            {mode === 'plan' && 'PNG / JPG / WebP blueprint (100% client-side OpenCV + WebGPU ONNX)'}
+            {mode === 'photo' && 'Single room JPG / PNG (Depth Anything V2 Small WebGPU + RANSAC)'}
+            {mode === 'depth' && 'ARKit / ARCore RGB-D JSON bundle'}
+            {mode === 'json' && 'Canonical .openschem.json scene graph'}
+          </span>
+          <input
+            type="file"
+            className="hidden"
+            accept={
+              mode === 'plan' || mode === 'photo'
+                ? 'image/*'
+                : '.json,.openschem.json,application/json'
+            }
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void handleFile(file);
+            }}
+          />
+        </label>
+
+        {progress && (
+          <div className="mt-4 space-y-1.5">
+            <div className="flex justify-between text-xs text-slate-300">
+              <span>{progress.message}</span>
+              <span>{Math.round(progress.progress * 100)}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-sky-500 transition-all"
+                style={{ width: `${progress.progress * 100}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="mt-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+
+        {warnings.length > 0 && (
+          <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            {warnings.map((w, i) => (
+              <div key={i}>{w}</div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
