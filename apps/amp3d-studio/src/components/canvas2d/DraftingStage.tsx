@@ -49,6 +49,7 @@ export function DraftingStage() {
   const activeTool = useStudioStore((s) => s.activeTool);
   const selection = useStudioStore((s) => s.selection);
   const showReference2D = useStudioStore((s) => s.showReference2D);
+  const referenceOpacity = useStudioStore((s) => s.referenceOpacity);
   const setSelection = useStudioStore((s) => s.setSelection);
   const moveNode = useStudioStore((s) => s.moveNode);
   const addWall = useStudioStore((s) => s.addWall);
@@ -95,6 +96,35 @@ export function DraftingStage() {
       setGuides([]);
     }
   }, [activeTool]);
+
+  const fitToView = useCallback(() => {
+    const nodes = Object.values(doc.nodes);
+    if (nodes.length === 0) {
+      setViewportScale(0.06);
+      setPanOffset({ x: size.width / 2, y: size.height / 2 });
+      return;
+    }
+    const xs = nodes.map((n) => n.x);
+    const ys = nodes.map((n) => n.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const spanX = Math.max(1000, maxX - minX);
+    const spanY = Math.max(1000, maxY - minY);
+    const pad = 0.78;
+    const nextScale = Math.max(
+      0.005,
+      Math.min(1.0, Math.min((size.width * pad) / spanX, (size.height * pad) / spanY))
+    );
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    setViewportScale(nextScale);
+    setPanOffset({
+      x: size.width / 2 - cx * nextScale,
+      y: size.height / 2 - cy * nextScale,
+    });
+  }, [doc.nodes, size.width, size.height]);
 
   const screenToWorld = useCallback(
     (sx: number, sy: number) => ({
@@ -299,7 +329,11 @@ export function DraftingStage() {
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
       >
-        <ReferenceLayer reference={doc.reference} visible={showReference2D} />
+        <ReferenceLayer
+          reference={doc.reference}
+          visible={showReference2D}
+          opacity={referenceOpacity}
+        />
         <WallLayer
           doc={doc}
           viewportScale={viewportScale}
@@ -395,8 +429,17 @@ export function DraftingStage() {
       )}
 
       {/* 2D HUD */}
-      <div className="pointer-events-none absolute left-3 top-3 rounded bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-400 backdrop-blur">
-        2D CAD • Scroll: Zoom • Right/Middle-Drag: Pan • Click dimension badge to edit
+      <div className="absolute left-3 top-3 flex items-center gap-2">
+        <div className="pointer-events-none rounded bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-400 backdrop-blur">
+          2D CAD • Scroll: Zoom • Right/Middle-Drag: Pan • Click badge to edit
+        </div>
+        <button
+          onClick={fitToView}
+          className="rounded border border-slate-700 bg-slate-900/90 px-2 py-1 text-[11px] font-medium text-slate-300 backdrop-blur hover:bg-slate-800 hover:text-white"
+          title="Fit floor plan to viewport"
+        >
+          Fit View
+        </button>
       </div>
     </div>
   );
