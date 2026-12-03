@@ -1,63 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
-import earcut from 'earcut';
 import type { OpenSchemDocument, OpenSchemWall } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
-
-const MM_TO_M = 0.001;
+import {
+  buildFloorSlabGeometry,
+  buildWallCsgGeometry,
+  computeWallCornerExtensions,
+  FLOOR_MATERIAL_COLORS,
+  MM_TO_M,
+} from '@/lib/buildingGeometry';
 
 interface ProceduralBuildingProps {
   buildingRef?: React.RefObject<THREE.Group | null>;
-}
-
-function buildWallCsgGeometry(
-  wall: OpenSchemWall,
-  lengthM: number,
-  heightM: number,
-  thicknessM: number
-): THREE.BufferGeometry {
-  const baseGeo = new THREE.BoxGeometry(lengthM, heightM, thicknessM);
-  if (wall.openings.length === 0) {
-    return baseGeo;
-  }
-
-  const evaluator = new Evaluator();
-  let currentBrush = new Brush(baseGeo);
-  currentBrush.updateMatrixWorld();
-
-  for (const op of wall.openings) {
-    const opW = op.widthMm * MM_TO_M;
-    const opH = op.heightMm * MM_TO_M;
-    const sillM = op.sillHeightMm * MM_TO_M;
-    const offsetM = op.offsetMm * MM_TO_M;
-
-    const cutterGeo = new THREE.BoxGeometry(opW, opH, thicknessM + 0.08);
-    const cutter = new Brush(cutterGeo);
-    // BoxGeometry is centered at (0,0,0), wall extends [-lengthM/2, +lengthM/2] in X and [-heightM/2, +heightM/2] in Y
-    cutter.position.set(
-      -lengthM / 2 + offsetM + opW / 2,
-      -heightM / 2 + sillM + opH / 2,
-      0
-    );
-    cutter.updateMatrixWorld();
-
-    const result = evaluator.evaluate(currentBrush, cutter, SUBTRACTION);
-    currentBrush.geometry.dispose();
-    cutterGeo.dispose();
-    currentBrush = result;
-  }
-
-  const outGeo = currentBrush.geometry.clone();
-  currentBrush.geometry.dispose();
-  // Clear drawRange and groups so GLTFExporter serializes all manifold triangles cleanly
-  outGeo.clearGroups();
-  outGeo.setDrawRange(0, Infinity);
-  outGeo.computeVertexNormals();
-  return outGeo;
 }
 
 function WallMesh({
@@ -90,19 +47,20 @@ function WallMesh({
     const midZ = ((a.y + b.y) / 2) * MM_TO_M;
     const rotY = -Math.atan2(dz, dx);
 
-    // Outward-ish normal in XZ (perpendicular to wall)
     const nx = -dz / lengthM;
     const nz = dx / lengthM;
 
-    const geometry = buildWallCsgGeometry(wall, lengthM, heightM, thicknessM);
+    const { startExtM, endExtM } = computeWallCornerExtensions(doc, wall);
+    const geometry = buildWallCsgGeometry(
+      wall,
+      lengthM,
+      heightM,
+      thicknessM,
+      startExtM,
+      endExtM
+    );
     return { lengthM, heightM, thicknessM, midX, midZ, rotY, nx, nz, geometry };
-  }, [a, b, wall]);
-
-  useEffect(() => {
-    return () => {
-      wallData?.geometry.dispose();
-    };
-  }, [wallData]);
+  }, [a, b, wall, doc]);
 
   // Dollhouse dynamic wall cutaway
   useFrame(({ camera }) => {
@@ -116,7 +74,6 @@ function WallMesh({
     const camToWallZ = wallData.midZ - camera.position.z;
     const len = Math.hypot(camToWallX, camToWallZ) || 1;
     const dot = (wallData.nx * camToWallX + wallData.nz * camToWallZ) / len;
-    // Lower front-facing exterior walls to 300mm stub height when looking from outside
     const distFromOrigin = Math.hypot(wallData.midX, wallData.midZ);
     const shouldCutaway = dot > 0.35 && distFromOrigin > 1.5 && camera.position.y > 1.2;
     const targetScaleY = shouldCutaway ? 0.3 / wallData.heightM : 1;
@@ -126,6 +83,8 @@ function WallMesh({
 
   if (!wallData) return null;
   const isSelected = selection?.kind === 'wall' && selection.id === wall.id;
+  const frameDepth = wallData.thicknessM + 0.02;
+  const jambW = 0.045;
 
   return (
     <group
@@ -135,6 +94,7 @@ function WallMesh({
     >
       <mesh
         ref={meshRef}
+        name={`wall_${wall.id}`}
         geometry={wallData.geometry}
         position={[0, wallData.heightM / 2, 0]}
         castShadow
@@ -151,43 +111,92 @@ function WallMesh({
         />
       </mesh>
 
-      {/* Procedural door leaves & window glazing */}
+      {/* Procedural door frames, swinging door leaves, and window frames + glazing */}
       {wall.openings.map((op) => {
         const opW = op.widthMm * MM_TO_M;
         const opH = op.heightMm * MM_TO_M;
         const sillM = op.sillHeightMm * MM_TO_M;
         const offsetM = op.offsetMm * MM_TO_M;
-        const xCenter = -wallData.lengthM / 2 + offsetM + opW / 2;
-        const isDoor = op.type === 'door' || op.type === 'double_door' || op.type === 'sliding_door';
+        const xStart = -wallData.lengthM / 2 + offsetM;
+        const xCenter = xStart + opW / 2;
+        const isDoor =
+          op.type === 'door' || op.type === 'double_door' || op.type === 'sliding_door';
 
         if (isDoor) {
-          // Swinging door leaf angled 30°
+          const swing = op.swingDirection ?? 'in-left';
+          const isRight = swing === 'in-right' || swing === 'out-right';
+          const isOut = swing === 'out-left' || swing === 'out-right';
+          const hingeX = isRight ? xStart + opW - jambW : xStart + jambW;
+          const hingeZ = isOut ? -wallData.thicknessM / 2 : wallData.thicknessM / 2;
+          const leafW = Math.max(0.2, opW - jambW * 2);
+          const leafAngle = isRight
+            ? isOut
+              ? -Math.PI / 6
+              : Math.PI / 6
+            : isOut
+              ? Math.PI / 6
+              : -Math.PI / 6;
+
           return (
-            <group
-              key={op.id}
-              position={[-wallData.lengthM / 2 + offsetM, opH / 2, wallData.thicknessM / 2]}
-              rotation={[0, -Math.PI / 6, 0]}
-            >
-              <mesh position={[opW / 2, 0, 0]} castShadow>
-                <boxGeometry args={[opW, opH, 0.04]} />
-                <meshStandardMaterial color="#b45309" roughness={0.6} />
+            <group key={op.id}>
+              {/* Left & right jambs + top header */}
+              <mesh position={[xStart + jambW / 2, opH / 2, 0]} castShadow>
+                <boxGeometry args={[jambW, opH, frameDepth]} />
+                <meshStandardMaterial color="#78350f" roughness={0.65} />
               </mesh>
+              <mesh position={[xStart + opW - jambW / 2, opH / 2, 0]} castShadow>
+                <boxGeometry args={[jambW, opH, frameDepth]} />
+                <meshStandardMaterial color="#78350f" roughness={0.65} />
+              </mesh>
+              <mesh position={[xCenter, opH - jambW / 2, 0]} castShadow>
+                <boxGeometry args={[opW, jambW, frameDepth]} />
+                <meshStandardMaterial color="#78350f" roughness={0.65} />
+              </mesh>
+
+              {/* Swinging door leaf angled 30° */}
+              <group position={[hingeX, (opH - jambW) / 2, hingeZ]} rotation={[0, leafAngle, 0]}>
+                <mesh position={[isRight ? -leafW / 2 : leafW / 2, 0, 0]} castShadow>
+                  <boxGeometry args={[leafW, opH - jambW, 0.04]} />
+                  <meshStandardMaterial color="#b45309" roughness={0.55} />
+                </mesh>
+              </group>
             </group>
           );
         }
 
         if (op.type === 'window') {
+          const winY = sillM + opH / 2;
           return (
-            <mesh key={op.id} position={[xCenter, sillM + opH / 2, 0]}>
-              <boxGeometry args={[opW, opH, 0.02]} />
-              <meshPhysicalMaterial
-                color="#7dd3fc"
-                transparent
-                opacity={0.35}
-                roughness={0.1}
-                metalness={0.1}
-              />
-            </mesh>
+            <group key={op.id}>
+              {/* Window perimeter frame */}
+              <mesh position={[xCenter, sillM + jambW / 2, 0]}>
+                <boxGeometry args={[opW, jambW, frameDepth]} />
+                <meshStandardMaterial color="#475569" roughness={0.5} />
+              </mesh>
+              <mesh position={[xCenter, sillM + opH - jambW / 2, 0]}>
+                <boxGeometry args={[opW, jambW, frameDepth]} />
+                <meshStandardMaterial color="#475569" roughness={0.5} />
+              </mesh>
+              <mesh position={[xStart + jambW / 2, winY, 0]}>
+                <boxGeometry args={[jambW, opH, frameDepth]} />
+                <meshStandardMaterial color="#475569" roughness={0.5} />
+              </mesh>
+              <mesh position={[xStart + opW - jambW / 2, winY, 0]}>
+                <boxGeometry args={[jambW, opH, frameDepth]} />
+                <meshStandardMaterial color="#475569" roughness={0.5} />
+              </mesh>
+              {/* Glass pane */}
+              <mesh position={[xCenter, winY, 0]}>
+                <boxGeometry args={[Math.max(0.1, opW - jambW * 2), Math.max(0.1, opH - jambW * 2), 0.02]} />
+                <meshPhysicalMaterial
+                  color="#7dd3fc"
+                  transparent
+                  opacity={0.35}
+                  roughness={0.1}
+                  metalness={0.1}
+                />
+              </mesh>
+            </group>
           );
         }
         return null;
@@ -197,54 +206,24 @@ function WallMesh({
 }
 
 function FloorSlabMesh({
+  roomId,
   nodeIds,
+  floorMaterial,
   doc,
 }: {
+  roomId: string;
   nodeIds: string[];
+  floorMaterial: string;
   doc: OpenSchemDocument;
 }) {
-  const geometry = useMemo(() => {
-    const pts = nodeIds
-      .map((id) => doc.nodes[id])
-      .filter((n): n is NonNullable<typeof n> => Boolean(n));
-    if (pts.length < 3) return null;
-
-    const coords: number[] = [];
-    for (const p of pts) {
-      coords.push(p.x * MM_TO_M, p.y * MM_TO_M);
-    }
-    const indices = earcut(coords);
-    if (indices.length === 0) return null;
-
-    const positions = new Float32Array(pts.length * 3);
-    const normals = new Float32Array(pts.length * 3);
-    for (let i = 0; i < pts.length; i++) {
-      positions[i * 3] = pts[i]!.x * MM_TO_M;
-      positions[i * 3 + 1] = 0;
-      positions[i * 3 + 2] = pts[i]!.y * MM_TO_M;
-      normals[i * 3] = 0;
-      normals[i * 3 + 1] = 1;
-      normals[i * 3 + 2] = 0;
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geo.setIndex(indices);
-    return geo;
-  }, [nodeIds, doc.nodes]);
-
-  useEffect(() => {
-    return () => {
-      geometry?.dispose();
-    };
-  }, [geometry]);
-
+  const geometry = useMemo(() => buildFloorSlabGeometry(nodeIds, doc), [nodeIds, doc]);
   if (!geometry) return null;
 
+  const color = FLOOR_MATERIAL_COLORS[floorMaterial] ?? '#334155';
+
   return (
-    <mesh geometry={geometry} receiveShadow>
-      <meshStandardMaterial color="#334155" roughness={0.85} side={THREE.DoubleSide} />
+    <mesh name={`room_${roomId}`} geometry={geometry} receiveShadow>
+      <meshStandardMaterial color={color} roughness={0.85} side={THREE.DoubleSide} />
     </mesh>
   );
 }
@@ -259,7 +238,13 @@ export function ProceduralBuilding({ buildingRef }: ProceduralBuildingProps) {
         <WallMesh key={wall.id} wall={wall} doc={doc} cameraMode={cameraMode} />
       ))}
       {Object.values(doc.rooms).map((room) => (
-        <FloorSlabMesh key={room.id} nodeIds={room.nodeIds} doc={doc} />
+        <FloorSlabMesh
+          key={room.id}
+          roomId={room.id}
+          nodeIds={room.nodeIds}
+          floorMaterial={room.floorMaterial}
+          doc={doc}
+        />
       ))}
     </group>
   );
