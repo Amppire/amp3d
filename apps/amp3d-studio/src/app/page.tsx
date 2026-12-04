@@ -5,8 +5,10 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import {
   Box,
+  Cloud,
   DoorOpen,
   Footprints,
+  Image as ImageIcon,
   MousePointer2,
   PenLine,
   Redo2,
@@ -39,28 +41,56 @@ export default function Amp3DStudioPage() {
   const cameraMode = useStudioStore((s) => s.cameraMode);
   const viewLayout = useStudioStore((s) => s.viewLayout);
   const displayUnit = useStudioStore((s) => s.document.displayUnit);
+  const hasReferenceImage = useStudioStore((s) => s.document.reference?.type === 'image');
+  const showReference2D = useStudioStore((s) => s.showReference2D);
+  const referenceOpacity = useStudioStore((s) => s.referenceOpacity);
+  const hasGhostCloud = useStudioStore((s) => Boolean(s.ghostPointCloud));
+  const showGhostPointCloud = useStudioStore((s) => s.showGhostPointCloud);
   const setActiveTool = useStudioStore((s) => s.setActiveTool);
   const setCameraMode = useStudioStore((s) => s.setCameraMode);
   const setViewLayout = useStudioStore((s) => s.setViewLayout);
   const setDisplayUnit = useStudioStore((s) => s.setDisplayUnit);
+  const setShowReference2D = useStudioStore((s) => s.setShowReference2D);
+  const setReferenceOpacity = useStudioStore((s) => s.setReferenceOpacity);
+  const setShowGhostPointCloud = useStudioStore((s) => s.setShowGhostPointCloud);
   const setImportModalOpen = useStudioStore((s) => s.setImportModalOpen);
 
-  // Undo / Redo keyboard shortcuts
+  // Studio keyboard shortcuts (Undo/Redo, Escape, Delete/Backspace)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        useStudioStore.getState().setActiveTool('select');
+        useStudioStore.getState().setSelection(null);
+        return;
+      }
+
       const target = e.target;
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
         (target instanceof HTMLElement && target.isContentEditable)
       ) {
         return;
       }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         const temporal = useStudioStore.temporal.getState();
         if (e.shiftKey) temporal.redo();
         else temporal.undo();
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const state = useStudioStore.getState();
+        if (state.selection?.kind === 'wall') {
+          e.preventDefault();
+          state.deleteWall(state.selection.id);
+        } else if (state.selection?.kind === 'opening' && state.selection.parentWallId) {
+          e.preventDefault();
+          state.deleteOpening(state.selection.parentWallId, state.selection.id);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -135,6 +165,50 @@ export default function Amp3DStudioPage() {
 
         {/* Right Controls */}
         <div className="flex items-center gap-2">
+          {/* 2D Blueprint Reference Toggle & Opacity */}
+          {hasReferenceImage && (
+            <div className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs">
+              <button
+                onClick={() => setShowReference2D(!showReference2D)}
+                className={`flex items-center gap-1 ${
+                  showReference2D ? 'text-sky-400' : 'text-slate-500'
+                }`}
+                title="Toggle 2D reference blueprint overlay"
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">Plan</span>
+              </button>
+              {showReference2D && (
+                <input
+                  type="range"
+                  min={0.05}
+                  max={0.9}
+                  step={0.05}
+                  value={referenceOpacity}
+                  onChange={(e) => setReferenceOpacity(Number(e.target.value))}
+                  className="w-14 accent-sky-500"
+                  title="Reference blueprint opacity"
+                />
+              )}
+            </div>
+          )}
+
+          {/* 3D Ghost Point Cloud Toggle */}
+          {hasGhostCloud && (
+            <button
+              onClick={() => setShowGhostPointCloud(!showGhostPointCloud)}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${
+                showGhostPointCloud
+                  ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-400'
+              }`}
+              title="Toggle 3D Ghost Point Cloud overlay"
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Cloud</span>
+            </button>
+          )}
+
           {/* Unit Switcher */}
           <select
             value={displayUnit}
