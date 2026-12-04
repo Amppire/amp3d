@@ -21,6 +21,7 @@ export function InspectorPanel() {
   const updateOpening = useStudioStore((s) => s.updateOpening);
   const deleteOpening = useStudioStore((s) => s.deleteOpening);
   const renameRoom = useStudioStore((s) => s.renameRoom);
+  const setRoomMaterial = useStudioStore((s) => s.setRoomMaterial);
 
   const [lengthInput, setLengthInput] = useState('');
   const [thicknessInput, setThicknessInput] = useState('');
@@ -176,6 +177,47 @@ export function InspectorPanel() {
           </div>
           <div className="space-y-2">
             <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Type</label>
+              <select
+                value={selectedOpening.type}
+                onChange={(e) =>
+                  updateOpening(selectedOpeningWall.id, selectedOpening.id, {
+                    type: e.target.value as typeof selectedOpening.type,
+                  })
+                }
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+              >
+                <option value="door">Door</option>
+                <option value="double_door">Double Door</option>
+                <option value="sliding_door">Sliding Door</option>
+                <option value="window">Window</option>
+                <option value="archway">Archway</option>
+              </select>
+            </div>
+            {(selectedOpening.type === 'door' ||
+              selectedOpening.type === 'double_door' ||
+              selectedOpening.type === 'sliding_door') && (
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Swing Direction</label>
+                <select
+                  value={selectedOpening.swingDirection ?? 'in-left'}
+                  onChange={(e) =>
+                    updateOpening(selectedOpeningWall.id, selectedOpening.id, {
+                      swingDirection: e.target.value as NonNullable<
+                        typeof selectedOpening.swingDirection
+                      >,
+                    })
+                  }
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                >
+                  <option value="in-left">Inward Left</option>
+                  <option value="in-right">Inward Right</option>
+                  <option value="out-left">Outward Left</option>
+                  <option value="out-right">Outward Right</option>
+                </select>
+              </div>
+            )}
+            <div>
               <label className="mb-1 block text-[11px] text-slate-400">Width (mm)</label>
               <input
                 type="number"
@@ -228,6 +270,19 @@ export function InspectorPanel() {
               onChange={(e) => renameRoom(selectedRoom.id, e.target.value)}
               className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] text-slate-400">Floor Material</label>
+            <select
+              value={selectedRoom.floorMaterial}
+              onChange={(e) => setRoomMaterial(selectedRoom.id, e.target.value)}
+              className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+            >
+              <option value="hardwood">Hardwood</option>
+              <option value="tile">Tile</option>
+              <option value="concrete">Concrete</option>
+              <option value="carpet">Carpet</option>
+            </select>
           </div>
           <div className="text-slate-300">
             Area: <span className="font-mono">{formatArea(getRoomAreaSqMm(doc, selectedRoom), doc.displayUnit)}</span>
