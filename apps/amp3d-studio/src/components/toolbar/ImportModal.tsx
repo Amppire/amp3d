@@ -136,6 +136,7 @@ export function ImportModal() {
           type: 'plan',
           imageData,
           dataUrl,
+          modelUrl: '/models/cubicasa5k.onnx',
           options: { documentName: file.name, displayUnit },
         };
         worker.postMessage(req);
