@@ -28,4 +28,13 @@ describe('useStudioStore', () => {
     // All coordinates scaled 2x; w1 was 5000 -> 10000
     expect(getWallLengthMm(scaled.document, scaled.document.walls.w1!)).toBeCloseTo(10000, 1);
   });
+
+  it('preserves custom room names when geometry changes', () => {
+    const store = useStudioStore.getState();
+    const firstRoom = Object.values(store.document.rooms)[0]!;
+    store.renameRoom(firstRoom.id, 'Custom Kitchen');
+    store.setWallLength('w1', 4200);
+    const names = Object.values(useStudioStore.getState().document.rooms).map((r) => r.name);
+    expect(names).toContain('Custom Kitchen');
+  });
 });
