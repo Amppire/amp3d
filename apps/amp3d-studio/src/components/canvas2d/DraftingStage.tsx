@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Layer, Line, Stage } from 'react-konva';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
 import type Konva from 'konva';
+import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatLength, parseLengthInput } from '@openschem/schema';
 import { pointToSegmentProjection } from '@openschem/core';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -18,10 +19,12 @@ export function DraftingStage() {
   const stageRef = useRef<Konva.Stage>(null);
 
   const [size, setSize] = useState({ width: 640, height: 480 });
+  const [hasMeasured, setHasMeasured] = useState(false);
   const [viewportScale, setViewportScale] = useState(0.06); // ~60px per 1000mm
   const [panOffset, setPanOffset] = useState({ x: 320, y: 240 });
   const [isPanning, setIsPanning] = useState(false);
   const lastPointer = useRef({ x: 0, y: 0 });
+  const lastFittedDocId = useRef<string | null>(null);
 
   // Wall drawing state
   const [drawStart, setDrawStart] = useState<{
@@ -36,6 +39,7 @@ export function DraftingStage() {
   // Scale calibration state
   const [calibPoints, setCalibPoints] = useState<Array<{ x: number; y: number }>>([]);
   const [calibInput, setCalibInput] = useState('');
+  const [calibInvalid, setCalibInvalid] = useState(false);
 
   // Inline dimension editing state
   const [editingDim, setEditingDim] = useState<{
@@ -43,6 +47,7 @@ export function DraftingStage() {
     x: number;
     y: number;
     value: string;
+    invalid?: boolean;
   } | null>(null);
 
   const doc = useStudioStore((s) => s.document);
@@ -58,6 +63,48 @@ export function DraftingStage() {
   const calibrateScale = useStudioStore((s) => s.calibrateScale);
   const setActiveTool = useStudioStore((s) => s.setActiveTool);
 
+  const fitView = useCallback(
+    (targetSize?: { width: number; height: number }) => {
+      const w = targetSize?.width ?? size.width;
+      const h = targetSize?.height ?? size.height;
+      const nodes = Object.values(doc.nodes);
+      if (nodes.length === 0 || w <= 0 || h <= 0) {
+        setViewportScale(0.06);
+        setPanOffset({ x: w / 2, y: h / 2 });
+        return;
+      }
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const n of nodes) {
+        if (n.x < minX) minX = n.x;
+        if (n.x > maxX) maxX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.y > maxY) maxY = n.y;
+      }
+
+      const spanX = Math.max(1000, maxX - minX);
+      const spanY = Math.max(1000, maxY - minY);
+      const padX = Math.min(90, w * 0.14);
+      const padY = Math.min(90, h * 0.16);
+      const availW = Math.max(120, w - padX * 2);
+      const availH = Math.max(120, h - padY * 2);
+
+      const nextScale = Math.max(0.005, Math.min(0.4, Math.min(availW / spanX, availH / spanY)));
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+
+      setViewportScale(nextScale);
+      setPanOffset({
+        x: w / 2 - cx * nextScale,
+        y: h / 2 - cy * nextScale,
+      });
+    },
+    [doc.nodes, size.height, size.width]
+  );
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -65,11 +112,21 @@ export function DraftingStage() {
       const rect = entries[0]?.contentRect;
       if (rect && rect.width > 0 && rect.height > 0) {
         setSize({ width: rect.width, height: rect.height });
+        setHasMeasured(true);
       }
     });
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
+
+  // Auto-fit once measured and whenever a new document is loaded
+  useEffect(() => {
+    if (!hasMeasured) return;
+    if (lastFittedDocId.current !== doc.id) {
+      lastFittedDocId.current = doc.id;
+      fitView(size);
+    }
+  }, [hasMeasured, doc.id, fitView, size]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -88,6 +145,7 @@ export function DraftingStage() {
     if (activeTool !== 'calibrate_scale') {
       setCalibPoints([]);
       setCalibInput('');
+      setCalibInvalid(false);
     }
     if (activeTool !== 'draw_wall') {
       setDrawStart(null);
@@ -103,6 +161,22 @@ export function DraftingStage() {
     }),
     [panOffset, viewportScale]
   );
+
+  const zoomAtCenter = (factor: number) => {
+    const cx = size.width / 2;
+    const cy = size.height / 2;
+    const oldScale = viewportScale;
+    const newScale = Math.max(0.005, Math.min(1.5, oldScale * factor));
+    const worldPoint = {
+      x: (cx - panOffset.x) / oldScale,
+      y: (cy - panOffset.y) / oldScale,
+    };
+    setViewportScale(newScale);
+    setPanOffset({
+      x: cx - worldPoint.x * newScale,
+      y: cy - worldPoint.y * newScale,
+    });
+  };
 
   const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
@@ -170,7 +244,6 @@ export function DraftingStage() {
         if (!endNodeId && snapped.snappedWallId) {
           let targetWallId: string | undefined = snapped.snappedWallId;
           if (targetWallId === splitSourceWallId) {
-            // Original wall was split into _a and _b; find which half contains snapped point
             const latestDoc = useStudioStore.getState().document;
             const candidates = [`${targetWallId}_a`, `${targetWallId}_b`];
             targetWallId = candidates.find((cid) => {
@@ -256,6 +329,7 @@ export function DraftingStage() {
       x: screenX,
       y: screenY,
       value: formatLength(len, doc.displayUnit),
+      invalid: false,
     });
   };
 
@@ -264,8 +338,10 @@ export function DraftingStage() {
     const parsed = parseLengthInput(editingDim.value, doc.displayUnit);
     if (parsed && parsed > 10) {
       setWallLength(editingDim.wallId, parsed);
+      setEditingDim(null);
+    } else {
+      setEditingDim({ ...editingDim, invalid: true });
     }
-    setEditingDim(null);
   };
 
   const commitScaleCalibration = () => {
@@ -275,15 +351,72 @@ export function DraftingStage() {
       calibrateScale(calibPoints[0]!, calibPoints[1]!, mm);
       setCalibPoints([]);
       setCalibInput('');
+      setCalibInvalid(false);
+    } else {
+      setCalibInvalid(true);
     }
   };
 
+  // Compute adaptive background architectural grid lines in world coordinates
+  const gridLines = useMemo(() => {
+    const isImperial = doc.displayUnit === 'ft' || doc.displayUnit === 'in';
+    const baseStep = isImperial ? 304.8 : 500; // 1 ft or 500 mm
+    let step = baseStep;
+    while (step * viewportScale < 24) step *= 2;
+    const majorEvery = isImperial ? 4 : 2;
+
+    const minX = -panOffset.x / viewportScale;
+    const maxX = (size.width - panOffset.x) / viewportScale;
+    const minY = -panOffset.y / viewportScale;
+    const maxY = (size.height - panOffset.y) / viewportScale;
+
+    const startX = Math.floor(minX / step) * step;
+    const startY = Math.floor(minY / step) * step;
+
+    const lines: Array<{ points: number[]; major: boolean }> = [];
+    let count = 0;
+    for (let x = startX; x <= maxX && count < 180; x += step, count++) {
+      const idx = Math.round(x / step);
+      lines.push({ points: [x, minY, x, maxY], major: idx % majorEvery === 0 });
+    }
+    count = 0;
+    for (let y = startY; y <= maxY && count < 180; y += step, count++) {
+      const idx = Math.round(y / step);
+      lines.push({ points: [minX, y, maxX, y], major: idx % majorEvery === 0 });
+    }
+    return lines;
+  }, [doc.displayUnit, panOffset.x, panOffset.y, size.height, size.width, viewportScale]);
+
   const invScale = 1 / viewportScale;
+
+  const cursorClass = isPanning
+    ? 'cursor-grabbing'
+    : activeTool === 'draw_wall' ||
+        activeTool === 'calibrate_scale' ||
+        activeTool === 'add_door' ||
+        activeTool === 'add_window'
+      ? 'cursor-crosshair'
+      : 'cursor-default';
+
+  const drawPreviewMetrics =
+    drawStart && drawCurrent
+      ? {
+          lenMm: Math.hypot(drawCurrent.x - drawStart.x, drawCurrent.y - drawStart.y),
+          angleDeg:
+            (((Math.atan2(drawCurrent.y - drawStart.y, drawCurrent.x - drawStart.x) * 180) /
+              Math.PI) %
+              360 +
+              360) %
+            360,
+          mx: (drawStart.x + drawCurrent.x) / 2,
+          my: (drawStart.y + drawCurrent.y) / 2,
+        }
+      : null;
 
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full select-none overflow-hidden bg-[#0b0f17]"
+      className={`relative h-full w-full select-none overflow-hidden bg-[#0b0f17] ${cursorClass}`}
       onContextMenu={(e) => e.preventDefault()}
     >
       <Stage
@@ -298,7 +431,20 @@ export function DraftingStage() {
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
       >
+        {/* Background architectural snap grid */}
+        <Layer listening={false}>
+          {gridLines.map((line, i) => (
+            <Line
+              key={i}
+              points={line.points}
+              stroke={line.major ? 'rgba(51, 65, 85, 0.42)' : 'rgba(30, 41, 59, 0.35)'}
+              strokeWidth={(line.major ? 1 : 0.75) * invScale}
+            />
+          ))}
+        </Layer>
+
         <ReferenceLayer reference={doc.reference} visible={showReference2D} />
         <WallLayer
           doc={doc}
@@ -328,26 +474,55 @@ export function DraftingStage() {
             />
           ))}
           {drawStart && drawCurrent && (
-            <Line
-              points={[drawStart.x, drawStart.y, drawCurrent.x, drawCurrent.y]}
-              stroke="#38bdf8"
-              strokeWidth={4 * invScale}
-              dash={[10 * invScale, 6 * invScale]}
-            />
+            <>
+              <Line
+                points={[drawStart.x, drawStart.y, drawCurrent.x, drawCurrent.y]}
+                stroke="#38bdf8"
+                strokeWidth={4 * invScale}
+                dash={[10 * invScale, 6 * invScale]}
+              />
+              {drawPreviewMetrics && drawPreviewMetrics.lenMm >= 50 && (
+                <Group x={drawPreviewMetrics.mx} y={drawPreviewMetrics.my - 22 * invScale}>
+                  <Rect
+                    x={-60 * invScale}
+                    y={-11 * invScale}
+                    width={120 * invScale}
+                    height={22 * invScale}
+                    cornerRadius={4 * invScale}
+                    fill="rgba(2, 132, 199, 0.92)"
+                  />
+                  <Text
+                    x={-60 * invScale}
+                    y={-6 * invScale}
+                    width={120 * invScale}
+                    align="center"
+                    text={`${formatLength(drawPreviewMetrics.lenMm, doc.displayUnit)} • ${drawPreviewMetrics.angleDeg.toFixed(0)}°`}
+                    fontSize={10 * invScale}
+                    fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    fill="#ffffff"
+                  />
+                </Group>
+              )}
+            </>
           )}
         </Layer>
       </Stage>
 
-      {/* Inline floating dimension editor */}
+      {/* Inline floating dimension editor (clamped to container bounds) */}
       {editingDim && (
         <div
-          className="absolute z-20 flex items-center gap-1 rounded-md border border-sky-500/60 bg-slate-900/95 p-1 shadow-xl"
-          style={{ left: Math.max(8, editingDim.x - 70), top: Math.max(8, editingDim.y - 20) }}
+          className={`absolute z-20 flex items-center gap-1 rounded-md border bg-slate-900/95 p-1 shadow-xl ${
+            editingDim.invalid ? 'border-red-500' : 'border-sky-500/60'
+          }`}
+          style={{
+            left: Math.min(Math.max(8, editingDim.x - 70), Math.max(8, size.width - 175)),
+            top: Math.min(Math.max(8, editingDim.y - 20), Math.max(8, size.height - 44)),
+          }}
         >
           <input
             autoFocus
             value={editingDim.value}
-            onChange={(e) => setEditingDim({ ...editingDim, value: e.target.value })}
+            onChange={(e) => setEditingDim({ ...editingDim, value: e.target.value, invalid: false })}
             onKeyDown={(e) => {
               if (e.key === 'Enter') commitDimensionEdit();
               if (e.key === 'Escape') setEditingDim(null);
@@ -377,11 +552,18 @@ export function DraftingStage() {
                 autoFocus
                 placeholder={`e.g. 5000 mm or 16' 5"`}
                 value={calibInput}
-                onChange={(e) => setCalibInput(e.target.value)}
+                onChange={(e) => {
+                  setCalibInput(e.target.value);
+                  if (calibInvalid) setCalibInvalid(false);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') commitScaleCalibration();
                 }}
-                className="w-36 rounded bg-slate-800 px-2 py-1 font-mono text-xs text-slate-100 outline-none focus:ring-1 focus:ring-amber-500"
+                className={`w-36 rounded border bg-slate-800 px-2 py-1 font-mono text-xs text-slate-100 outline-none focus:ring-1 ${
+                  calibInvalid
+                    ? 'border-red-500 focus:ring-red-500'
+                    : 'border-slate-700 focus:ring-amber-500'
+                }`}
               />
               <button
                 onClick={commitScaleCalibration}
@@ -397,6 +579,39 @@ export function DraftingStage() {
       {/* 2D HUD */}
       <div className="pointer-events-none absolute left-3 top-3 rounded bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-400 backdrop-blur">
         2D CAD • Scroll: Zoom • Right/Middle-Drag: Pan • Click dimension badge to edit
+      </div>
+
+      {/* 2D Zoom & Fit Controls */}
+      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/90 p-1 text-slate-300 shadow backdrop-blur">
+        <button
+          onClick={() => zoomAtCenter(1 / 1.2)}
+          aria-label="Zoom out 2D plan"
+          title="Zoom out"
+          className="rounded p-1 hover:bg-slate-800 hover:text-white"
+        >
+          <ZoomOut className="h-3.5 w-3.5" />
+        </button>
+        <span className="min-w-10 text-center font-mono text-[10px] text-slate-400">
+          {Math.round((viewportScale / 0.06) * 100)}%
+        </span>
+        <button
+          onClick={() => zoomAtCenter(1.2)}
+          aria-label="Zoom in 2D plan"
+          title="Zoom in"
+          className="rounded p-1 hover:bg-slate-800 hover:text-white"
+        >
+          <ZoomIn className="h-3.5 w-3.5" />
+        </button>
+        <div className="mx-0.5 h-3.5 w-px bg-slate-800" />
+        <button
+          onClick={() => fitView()}
+          aria-label="Fit 2D plan to view"
+          title="Fit to view"
+          className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] hover:bg-slate-800 hover:text-white"
+        >
+          <Maximize2 className="h-3 w-3" />
+          <span>Fit</span>
+        </button>
       </div>
     </div>
   );
