@@ -1,5 +1,6 @@
 'use client';
 
+import { useCallback, useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { Environment, Grid } from '@react-three/drei';
@@ -16,12 +17,31 @@ interface SceneCanvasProps {
 export function SceneCanvas({ buildingRef }: SceneCanvasProps) {
   const cameraMode = useStudioStore((s) => s.cameraMode);
   const activeTool = useStudioStore((s) => s.activeTool);
+  const [laserPoints, setLaserPoints] = useState<THREE.Vector3[]>([]);
+
+  const handleLaserHit = useCallback((hit: THREE.Vector3) => {
+    setLaserPoints((prev) => (prev.length >= 2 ? [hit] : [...prev, hit]));
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLaserPoints([]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
-    <div className="relative h-full w-full bg-[#090d14]">
+    <div
+      className={`relative h-full w-full bg-[#090d14] ${
+        activeTool === 'laser_measure' ? 'cursor-crosshair' : ''
+      }`}
+    >
       <Canvas
         shadows
-        camera={{ position: [6, 7, 8], fov: 45, near: 0.05, far: 150 }}
+        camera={{ position: [8.5, 9.5, 11], fov: 45, near: 0.05, far: 150 }}
         gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping }}
       >
         <color attach="background" args={['#090d14']} />
@@ -43,18 +63,32 @@ export function SceneCanvas({ buildingRef }: SceneCanvasProps) {
           fadeDistance={35}
         />
 
-        <ProceduralBuilding buildingRef={buildingRef} />
+        <ProceduralBuilding buildingRef={buildingRef} onLaserHit={handleLaserHit} />
         <GhostPointCloud />
-        <LaserMeasure3D />
+        <LaserMeasure3D
+          points={laserPoints}
+          onAddPoint={handleLaserHit}
+          onClear={() => setLaserPoints([])}
+        />
         <CameraRig />
       </Canvas>
 
       {/* 3D HUD */}
-      <div className="pointer-events-none absolute left-3 top-3 rounded bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-400 backdrop-blur">
-        {cameraMode === 'dollhouse'
-          ? '3D Dollhouse • Drag: Orbit • Scroll: Zoom • Auto-cutaway active'
-          : '3D First-Person • Click viewport to lock cursor • WASD: Walk • Esc: Unlock'}
-        {activeTool === 'laser_measure' ? ' • Laser Measure: Click 2 points' : ''}
+      <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2">
+        <div className="rounded bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-400 backdrop-blur">
+          {cameraMode === 'dollhouse'
+            ? '3D Dollhouse • Drag: Orbit • Scroll: Zoom • Auto-cutaway active'
+            : '3D First-Person • Click viewport to lock cursor • WASD: Walk • Esc: Unlock'}
+          {activeTool === 'laser_measure' ? ' • Laser Measure: Click 2 points on walls or floor' : ''}
+        </div>
+        {laserPoints.length > 0 && (
+          <button
+            onClick={() => setLaserPoints([])}
+            className="pointer-events-auto rounded border border-amber-500/40 bg-slate-900/90 px-2 py-1 text-[11px] text-amber-300 hover:bg-slate-800"
+          >
+            Clear Measure
+          </button>
+        )}
       </div>
     </div>
   );
