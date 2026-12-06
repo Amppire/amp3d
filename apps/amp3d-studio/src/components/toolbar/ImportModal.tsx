@@ -51,6 +51,7 @@ export function ImportModal() {
   const [progress, setProgress] = useState<IngestProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
   const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
@@ -59,7 +60,23 @@ export function ImportModal() {
       workerRef.current = null;
       setProgress(null);
     }
+    if (!open) {
+      setError(null);
+      setWarnings([]);
+      setIsDragging(false);
+    }
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, setOpen]);
 
   useEffect(() => {
     return () => {
@@ -105,11 +122,14 @@ export function ImportModal() {
             await savePointCloud(msg.document.reference.pointCloudBinaryKey, msg.pointCloud);
           }
           setDocument(msg.document, msg.pointCloud ?? null);
-          setWarnings(msg.warnings);
           setProgress(null);
           worker.terminate();
           if (workerRef.current === worker) workerRef.current = null;
-          setOpen(false);
+          if (msg.warnings.length > 0) {
+            setWarnings(msg.warnings);
+          } else {
+            setOpen(false);
+          }
         } else if (msg.type === 'error') {
           setError(msg.message);
           setProgress(null);
@@ -154,14 +174,26 @@ export function ImportModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !progress) {
+          setOpen(false);
+        }
+      }}
+    >
       <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-100">
+          <h2 id="import-modal-title" className="text-base font-semibold text-slate-100">
             Import Space into OpenSchem
           </h2>
           <button
             onClick={() => setOpen(false)}
+            aria-label="Close import dialog"
+            title="Close (Esc)"
             className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
           >
             <X className="h-4 w-4" />
@@ -182,6 +214,7 @@ export function ImportModal() {
               <button
                 key={item.id}
                 onClick={() => setMode(item.id as ImportMode)}
+                aria-pressed={active}
                 className={`flex flex-col items-center gap-1.5 rounded-lg border p-2.5 transition ${
                   active
                     ? 'border-sky-500 bg-sky-500/15 text-sky-300'
@@ -196,10 +229,38 @@ export function ImportModal() {
         </div>
 
         {/* Dropzone */}
-        <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-700 bg-slate-950/50 p-8 text-center transition hover:border-sky-500/70">
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(true);
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) void handleFile(file);
+          }}
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-8 text-center transition ${
+            isDragging
+              ? 'border-sky-400 bg-sky-500/10'
+              : 'border-slate-700 bg-slate-950/50 hover:border-sky-500/70'
+          }`}
+        >
           <Upload className="mb-2 h-7 w-7 text-sky-400" />
           <span className="text-sm font-medium text-slate-200">
-            Click to choose a file or drop here
+            {isDragging ? 'Drop file to import' : 'Click to choose a file or drop here'}
           </span>
           <span className="mt-1 text-xs text-slate-400">
             {mode === 'plan' && 'PNG / JPG / WebP blueprint (100% client-side OpenCV + WebGPU ONNX)'}
@@ -245,10 +306,17 @@ export function ImportModal() {
         )}
 
         {warnings.length > 0 && (
-          <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          <div className="mt-3 space-y-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            <div className="font-medium text-amber-200">Imported with warnings:</div>
             {warnings.map((w, i) => (
-              <div key={i}>{w}</div>
+              <div key={i}>• {w}</div>
             ))}
+            <button
+              onClick={() => setOpen(false)}
+              className="mt-1 rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500"
+            >
+              Continue to Studio
+            </button>
           </div>
         )}
       </div>
