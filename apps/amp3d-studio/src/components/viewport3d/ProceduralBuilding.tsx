@@ -12,6 +12,7 @@ const MM_TO_M = 0.001;
 
 interface ProceduralBuildingProps {
   buildingRef?: React.RefObject<THREE.Group | null>;
+  onLaserHit?: (point: THREE.Vector3) => void;
 }
 
 function buildWallCsgGeometry(
@@ -64,14 +65,18 @@ function WallMesh({
   wall,
   doc,
   cameraMode,
+  onLaserHit,
 }: {
   wall: OpenSchemWall;
   doc: OpenSchemDocument;
   cameraMode: 'dollhouse' | 'first_person';
+  onLaserHit?: (point: THREE.Vector3) => void;
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const meshRef = useRef<THREE.Mesh>(null);
+  const openingsRef = useRef<THREE.Group>(null);
   const selection = useStudioStore((s) => s.selection);
+  const activeTool = useStudioStore((s) => s.activeTool);
   const setSelection = useStudioStore((s) => s.setSelection);
 
   const a = doc.nodes[wall.startNodeId];
@@ -110,6 +115,7 @@ function WallMesh({
     if (cameraMode === 'first_person') {
       meshRef.current.scale.y = 1;
       meshRef.current.position.y = wallData.heightM / 2;
+      if (openingsRef.current) openingsRef.current.visible = true;
       return;
     }
     const camToWallX = wallData.midX - camera.position.x;
@@ -122,6 +128,9 @@ function WallMesh({
     const targetScaleY = shouldCutaway ? 0.3 / wallData.heightM : 1;
     meshRef.current.scale.y = THREE.MathUtils.lerp(meshRef.current.scale.y, targetScaleY, 0.15);
     meshRef.current.position.y = (wallData.heightM * meshRef.current.scale.y) / 2;
+    if (openingsRef.current) {
+      openingsRef.current.visible = meshRef.current.scale.y > 0.55;
+    }
   });
 
   if (!wallData) return null;
@@ -141,6 +150,10 @@ function WallMesh({
         receiveShadow
         onClick={(e) => {
           e.stopPropagation();
+          if (activeTool === 'laser_measure' && onLaserHit) {
+            onLaserHit(e.point.clone());
+            return;
+          }
           setSelection({ kind: 'wall', id: wall.id });
         }}
       >
@@ -151,47 +164,49 @@ function WallMesh({
         />
       </mesh>
 
-      {/* Procedural door leaves & window glazing */}
-      {wall.openings.map((op) => {
-        const opW = op.widthMm * MM_TO_M;
-        const opH = op.heightMm * MM_TO_M;
-        const sillM = op.sillHeightMm * MM_TO_M;
-        const offsetM = op.offsetMm * MM_TO_M;
-        const xCenter = -wallData.lengthM / 2 + offsetM + opW / 2;
-        const isDoor = op.type === 'door' || op.type === 'double_door' || op.type === 'sliding_door';
+      {/* Procedural door leaves & window glazing (hidden when wall is cut away) */}
+      <group ref={openingsRef}>
+        {wall.openings.map((op) => {
+          const opW = op.widthMm * MM_TO_M;
+          const opH = op.heightMm * MM_TO_M;
+          const sillM = op.sillHeightMm * MM_TO_M;
+          const offsetM = op.offsetMm * MM_TO_M;
+          const xCenter = -wallData.lengthM / 2 + offsetM + opW / 2;
+          const isDoor = op.type === 'door' || op.type === 'double_door' || op.type === 'sliding_door';
 
-        if (isDoor) {
-          // Swinging door leaf angled 30°
-          return (
-            <group
-              key={op.id}
-              position={[-wallData.lengthM / 2 + offsetM, opH / 2, wallData.thicknessM / 2]}
-              rotation={[0, -Math.PI / 6, 0]}
-            >
-              <mesh position={[opW / 2, 0, 0]} castShadow>
-                <boxGeometry args={[opW, opH, 0.04]} />
-                <meshStandardMaterial color="#b45309" roughness={0.6} />
+          if (isDoor) {
+            // Swinging door leaf angled 30°
+            return (
+              <group
+                key={op.id}
+                position={[-wallData.lengthM / 2 + offsetM, opH / 2, wallData.thicknessM / 2]}
+                rotation={[0, -Math.PI / 6, 0]}
+              >
+                <mesh position={[opW / 2, 0, 0]} castShadow>
+                  <boxGeometry args={[opW, opH, 0.04]} />
+                  <meshStandardMaterial color="#b45309" roughness={0.6} />
+                </mesh>
+              </group>
+            );
+          }
+
+          if (op.type === 'window') {
+            return (
+              <mesh key={op.id} position={[xCenter, sillM + opH / 2, 0]}>
+                <boxGeometry args={[opW, opH, 0.02]} />
+                <meshPhysicalMaterial
+                  color="#7dd3fc"
+                  transparent
+                  opacity={0.35}
+                  roughness={0.1}
+                  metalness={0.1}
+                />
               </mesh>
-            </group>
-          );
-        }
-
-        if (op.type === 'window') {
-          return (
-            <mesh key={op.id} position={[xCenter, sillM + opH / 2, 0]}>
-              <boxGeometry args={[opW, opH, 0.02]} />
-              <meshPhysicalMaterial
-                color="#7dd3fc"
-                transparent
-                opacity={0.35}
-                roughness={0.1}
-                metalness={0.1}
-              />
-            </mesh>
-          );
-        }
-        return null;
-      })}
+            );
+          }
+          return null;
+        })}
+      </group>
     </group>
   );
 }
@@ -249,14 +264,20 @@ function FloorSlabMesh({
   );
 }
 
-export function ProceduralBuilding({ buildingRef }: ProceduralBuildingProps) {
+export function ProceduralBuilding({ buildingRef, onLaserHit }: ProceduralBuildingProps) {
   const doc = useStudioStore((s) => s.document);
   const cameraMode = useStudioStore((s) => s.cameraMode);
 
   return (
     <group ref={buildingRef} name="OpenSchemBuilding">
       {Object.values(doc.walls).map((wall) => (
-        <WallMesh key={wall.id} wall={wall} doc={doc} cameraMode={cameraMode} />
+        <WallMesh
+          key={wall.id}
+          wall={wall}
+          doc={doc}
+          cameraMode={cameraMode}
+          onLaserHit={onLaserHit}
+        />
       ))}
       {Object.values(doc.rooms).map((room) => (
         <FloorSlabMesh key={room.id} nodeIds={room.nodeIds} doc={doc} />
