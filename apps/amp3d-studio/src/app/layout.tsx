@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Amp3D Studio — OpenSchem 2D/3D CAD & Walkthrough',
+  title: 'Amp3D Studio',
   description:
     'Zero-API-cost parametric 2D floor plan drafting and 3D walkthrough studio powered by OpenSchem.',
 };
