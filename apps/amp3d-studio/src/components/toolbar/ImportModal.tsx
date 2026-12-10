@@ -1,13 +1,43 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Camera, FileCode2, Layers, Upload, X } from 'lucide-react';
+import { Camera, FileCode2, Layers, Sparkles, Upload, X } from 'lucide-react';
 import { OpenSchemDocumentSchema, type IngestProgress } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
 import { savePointCloud } from '@/lib/pointCloudStore';
 import type { IngestWorkerRequest, IngestWorkerResponse } from '@/workers/ingest.worker';
 
 type ImportMode = 'plan' | 'photo' | 'depth' | 'json';
+
+const SAMPLE_BY_MODE: Record<
+  ImportMode,
+  { url: string; filename: string; mime: string; label: string }
+> = {
+  plan: {
+    url: '/samples/sample-floorplan.png',
+    filename: 'sample-floorplan.png',
+    mime: 'image/png',
+    label: 'Load Sample 2D Floor Plan',
+  },
+  photo: {
+    url: '/samples/sample-room-photo.png',
+    filename: 'sample-room-photo.png',
+    mime: 'image/png',
+    label: 'Load Sample Room Photo',
+  },
+  depth: {
+    url: '/samples/sample-rgbd.json',
+    filename: 'sample-rgbd.json',
+    mime: 'application/json',
+    label: 'Load Sample RGB-D Capture',
+  },
+  json: {
+    url: '/samples/sample-loft.openschem.json',
+    filename: 'sample-loft.openschem.json',
+    mime: 'application/json',
+    label: 'Load Sample 3-Room Loft',
+  },
+};
 
 async function fileToImageData(file: File): Promise<{
   imageData: { width: number; height: number; data: Uint8ClampedArray };
@@ -55,6 +85,12 @@ export function ImportModal() {
   const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
+    if (open && !workerRef.current) {
+      workerRef.current = new Worker(
+        new URL('../../workers/ingest.worker.ts', import.meta.url),
+        { type: 'module' }
+      );
+    }
     if (!open && workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
@@ -100,10 +136,11 @@ export function ImportModal() {
         return;
       }
 
-      workerRef.current?.terminate();
-      const worker = new Worker(new URL('../../workers/ingest.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      const worker =
+        workerRef.current ??
+        new Worker(new URL('../../workers/ingest.worker.ts', import.meta.url), {
+          type: 'module',
+        });
       workerRef.current = worker;
 
       worker.onerror = (ev) => {
@@ -140,7 +177,30 @@ export function ImportModal() {
 
       if (mode === 'depth') {
         const text = await file.text();
-        const bundle = JSON.parse(text);
+        const rawBundle = JSON.parse(text) as {
+          floorYmm?: number;
+          frames: Array<{
+            width: number;
+            height: number;
+            depthMm: number[] | Uint16Array;
+            rgb?: number[] | Uint8ClampedArray;
+            intrinsics: [number, number, number, number];
+            poseMatrix4x4: number[];
+            poseTranslationInMeters?: boolean;
+          }>;
+        };
+        const bundle = {
+          ...rawBundle,
+          frames: rawBundle.frames.map(({ depthMm, rgb, ...rest }) => ({
+            ...rest,
+            depthMm: depthMm instanceof Uint16Array ? depthMm : new Uint16Array(depthMm),
+            ...(rgb
+              ? {
+                  rgb: rgb instanceof Uint8ClampedArray ? rgb : new Uint8ClampedArray(rgb),
+                }
+              : {}),
+          })),
+        };
         const req: IngestWorkerRequest = {
           type: 'depth',
           bundle,
@@ -156,6 +216,7 @@ export function ImportModal() {
           type: 'plan',
           imageData,
           dataUrl,
+          modelUrl: '/models/cubicasa5k.onnx',
           options: { documentName: file.name, displayUnit },
         };
         worker.postMessage(req);
@@ -283,6 +344,32 @@ export function ImportModal() {
             }}
           />
         </label>
+
+        {/* One-Click Sample Fixture Loader */}
+        <div className="mt-3 flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+          <span className="text-xs text-slate-400">Want to try this pipeline right away?</span>
+          <button
+            type="button"
+            disabled={Boolean(progress)}
+            onClick={async () => {
+              const sample = SAMPLE_BY_MODE[mode];
+              try {
+                setError(null);
+                const res = await fetch(sample.url);
+                if (!res.ok) throw new Error(`Failed to fetch ${sample.filename}`);
+                const blob = await res.blob();
+                const file = new File([blob], sample.filename, { type: sample.mime });
+                await handleFile(file);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to load sample');
+              }
+            }}
+            className="flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-40"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {SAMPLE_BY_MODE[mode].label}
+          </button>
+        </div>
 
         {progress && (
           <div className="mt-4 space-y-1.5">
