@@ -9,6 +9,28 @@ describe('OpenSchemDocumentSchema', () => {
     expect(doc.displayUnit).toBe('ft');
     expect(doc.defaultCeilingHeightMm).toBe(2743);
     expect(doc.defaultWallThicknessMm).toBe(150);
+    expect(doc.fixtures).toEqual({});
+    expect(OpenSchemDocumentSchema.safeParse(doc).success).toBe(true);
+  });
+
+  it('validates parametric fixtures inside OpenSchemDocument', () => {
+    const doc = createEmptyDocument({
+      fixtures: {
+        f1: {
+          id: 'f1',
+          name: '3-Seat Sofa',
+          category: 'sofa',
+          x: 1000,
+          y: 1500,
+          widthMm: 2200,
+          depthMm: 950,
+          heightMm: 850,
+          elevationMm: 0,
+          rotationDeg: 90,
+        },
+      },
+    });
+    expect(doc.fixtures.f1?.widthMm).toBe(2200);
     expect(OpenSchemDocumentSchema.safeParse(doc).success).toBe(true);
   });
 

@@ -37,6 +37,32 @@ export const OpenSchemRoomSchema = z.object({
   ceilingHeightMm: z.number().positive().optional(),
 });
 
+export const OpenSchemFixtureCategorySchema = z.enum([
+  'sofa',
+  'bed',
+  'table',
+  'desk',
+  'chair',
+  'counter',
+  'appliance',
+  'cabinet',
+]);
+export type OpenSchemFixtureCategory = z.infer<typeof OpenSchemFixtureCategorySchema>;
+
+export const OpenSchemFixtureSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: OpenSchemFixtureCategorySchema,
+  x: z.number(), // Canonical millimeters (center X)
+  y: z.number(), // Canonical millimeters (center Y)
+  widthMm: z.number().positive(),
+  depthMm: z.number().positive(),
+  heightMm: z.number().positive(),
+  elevationMm: z.number().nonnegative().default(0),
+  rotationDeg: z.number().default(0),
+  color: z.string().optional(),
+});
+
 export const OpenSchemReferenceLayerSchema = z.object({
   type: z.enum(['image', 'point_cloud']),
   dataUrl: z.string().optional(), // Blob/Object URL for 2D background raster
@@ -56,6 +82,7 @@ export const OpenSchemDocumentSchema = z.object({
   nodes: z.record(z.string(), OpenSchemNodeSchema),
   walls: z.record(z.string(), OpenSchemWallSchema),
   rooms: z.record(z.string(), OpenSchemRoomSchema).default({}),
+  fixtures: z.record(z.string(), OpenSchemFixtureSchema).default({}),
   reference: OpenSchemReferenceLayerSchema.optional(),
 });
 
@@ -63,6 +90,7 @@ export type OpenSchemNode = z.infer<typeof OpenSchemNodeSchema>;
 export type OpenSchemOpening = z.infer<typeof OpenSchemOpeningSchema>;
 export type OpenSchemWall = z.infer<typeof OpenSchemWallSchema>;
 export type OpenSchemRoom = z.infer<typeof OpenSchemRoomSchema>;
+export type OpenSchemFixture = z.infer<typeof OpenSchemFixtureSchema>;
 export type OpenSchemReferenceLayer = z.infer<typeof OpenSchemReferenceLayerSchema>;
 export type OpenSchemDocument = z.infer<typeof OpenSchemDocumentSchema>;
 
@@ -79,6 +107,7 @@ export function createEmptyDocument(
     nodes: overrides.nodes ?? {},
     walls: overrides.walls ?? {},
     rooms: overrides.rooms ?? {},
+    fixtures: overrides.fixtures ?? {},
     ...(overrides.reference ? { reference: overrides.reference } : {}),
   });
 }
