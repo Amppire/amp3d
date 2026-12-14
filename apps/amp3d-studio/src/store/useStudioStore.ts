@@ -5,6 +5,7 @@ import { temporal } from 'zundo';
 import type {
   LengthUnit,
   OpenSchemDocument,
+  OpenSchemFixture,
   OpenSchemOpening,
   OpenSchemRoom,
   OpenSchemWall,
@@ -75,7 +76,7 @@ function nextId(prefix: string): string {
 }
 
 export interface SelectionState {
-  kind: 'wall' | 'node' | 'opening' | 'room';
+  kind: 'wall' | 'node' | 'opening' | 'room' | 'fixture';
   id: string;
   parentWallId?: string;
 }
@@ -210,6 +211,7 @@ export interface StudioState {
   importModalOpen: boolean;
   projects: SavedProject[];
   projectsDrawerOpen: boolean;
+  fixtureCatalogOpen: boolean;
   saveStatus: 'idle' | 'saving' | 'saved';
   isHydrated: boolean;
 
@@ -225,6 +227,11 @@ export interface StudioState {
   setGhostPointCloud: (pc: Float32Array | null) => void;
   setImportModalOpen: (open: boolean) => void;
   setProjectsDrawerOpen: (open: boolean) => void;
+  setFixtureCatalogOpen: (open: boolean) => void;
+  addFixture: (fixture: Omit<OpenSchemFixture, 'id'>) => void;
+  moveFixture: (fixtureId: string, x: number, y: number) => void;
+  updateFixture: (fixtureId: string, patch: Partial<Omit<OpenSchemFixture, 'id'>>) => void;
+  deleteFixture: (fixtureId: string) => void;
   hydrateFromStorage: () => Promise<void>;
   persistCurrentDocument: () => Promise<void>;
   createNewProject: (template?: 'blank' | 'starter', name?: string) => Promise<void>;
@@ -276,6 +283,7 @@ export const useStudioStore = create<StudioState>()(
       importModalOpen: false,
       projects: [],
       projectsDrawerOpen: false,
+      fixtureCatalogOpen: false,
       saveStatus: 'idle',
       isHydrated: false,
 
@@ -300,6 +308,68 @@ export const useStudioStore = create<StudioState>()(
       setGhostPointCloud: (ghostPointCloud) => set({ ghostPointCloud }),
       setImportModalOpen: (importModalOpen) => set({ importModalOpen }),
       setProjectsDrawerOpen: (projectsDrawerOpen) => set({ projectsDrawerOpen }),
+      setFixtureCatalogOpen: (fixtureCatalogOpen) => set({ fixtureCatalogOpen }),
+
+      addFixture: (fixture) =>
+        set((state) => {
+          const id = nextId('fix');
+          const created: OpenSchemFixture = { ...fixture, id };
+          return {
+            document: {
+              ...state.document,
+              fixtures: {
+                ...(state.document.fixtures ?? {}),
+                [id]: created,
+              },
+            },
+            selection: { kind: 'fixture', id },
+            activeTool: 'select',
+          };
+        }),
+
+      moveFixture: (fixtureId, x, y) =>
+        set((state) => {
+          const existing = state.document.fixtures?.[fixtureId];
+          if (!existing) return state;
+          return {
+            document: {
+              ...state.document,
+              fixtures: {
+                ...state.document.fixtures,
+                [fixtureId]: { ...existing, x, y },
+              },
+            },
+          };
+        }),
+
+      updateFixture: (fixtureId, patch) =>
+        set((state) => {
+          const existing = state.document.fixtures?.[fixtureId];
+          if (!existing) return state;
+          return {
+            document: {
+              ...state.document,
+              fixtures: {
+                ...state.document.fixtures,
+                [fixtureId]: { ...existing, ...patch },
+              },
+            },
+          };
+        }),
+
+      deleteFixture: (fixtureId) =>
+        set((state) => {
+          const fixtures = { ...(state.document.fixtures ?? {}) };
+          if (!fixtures[fixtureId]) return state;
+          delete fixtures[fixtureId];
+          return {
+            document: {
+              ...state.document,
+              fixtures,
+            },
+            selection: state.selection?.id === fixtureId ? null : state.selection,
+          };
+        }),
 
       hydrateFromStorage: async () => {
         try {
