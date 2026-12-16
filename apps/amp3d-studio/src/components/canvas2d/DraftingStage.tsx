@@ -10,6 +10,7 @@ import { useStudioStore } from '@/store/useStudioStore';
 import { getWallLengthMm } from '@/store/selectors';
 import { ReferenceLayer } from './ReferenceLayer';
 import { WallLayer } from './WallLayer';
+import { FixtureLayer } from './FixtureLayer';
 import { DimensionLayer } from './DimensionLayer';
 import { ScaleCalibrator } from './ScaleCalibrator';
 import { computeSnap, type SnapGuide } from './snapEngine';
@@ -56,6 +57,7 @@ export function DraftingStage() {
   const showReference2D = useStudioStore((s) => s.showReference2D);
   const setSelection = useStudioStore((s) => s.setSelection);
   const moveNode = useStudioStore((s) => s.moveNode);
+  const moveFixture = useStudioStore((s) => s.moveFixture);
   const addWall = useStudioStore((s) => s.addWall);
   const splitWall = useStudioStore((s) => s.splitWall);
   const addOpening = useStudioStore((s) => s.addOpening);
@@ -454,6 +456,14 @@ export function DraftingStage() {
           onSelect={setSelection}
           onMoveNode={moveNode}
           onWallClickForOpening={handleWallClickForOpening}
+        />
+        <FixtureLayer
+          doc={doc}
+          viewportScale={viewportScale}
+          selection={selection}
+          activeTool={activeTool}
+          onSelect={setSelection}
+          onMoveFixture={moveFixture}
         />
         <DimensionLayer
           doc={doc}

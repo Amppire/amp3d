@@ -494,6 +494,7 @@ export const useStudioStore = create<StudioState>()(
         const trimmed = name.trim();
         if (!trimmed) return;
         const state = get();
+        set({ saveStatus: 'saving' });
         if (state.document.id === id) {
           const updated = { ...state.document, name: trimmed };
           set({ document: updated });
