@@ -1,10 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Camera, FileCode2, Layers, Sparkles, Upload, X } from 'lucide-react';
+import { Camera, Cpu, FileCode2, Layers, Sparkles, Upload, Wifi, WifiOff, X } from 'lucide-react';
 import { OpenSchemDocumentSchema, type IngestProgress } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
 import { savePointCloud } from '@/lib/pointCloudStore';
+import {
+  detectRuntimeCapabilities,
+  type RuntimeCapabilities,
+} from '@/lib/runtimeCapabilities';
 import type { IngestWorkerRequest, IngestWorkerResponse } from '@/workers/ingest.worker';
 
 type ImportMode = 'plan' | 'photo' | 'depth' | 'json';
@@ -82,9 +86,13 @@ export function ImportModal() {
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [isDragging, setIsDragging] = useState(false);
+  const [caps, setCaps] = useState<RuntimeCapabilities | null>(null);
   const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
+    if (open) {
+      void detectRuntimeCapabilities().then(setCaps);
+    }
     if (open && !workerRef.current) {
       workerRef.current = new Worker(
         new URL('../../workers/ingest.worker.ts', import.meta.url),
@@ -370,6 +378,35 @@ export function ImportModal() {
             {SAMPLE_BY_MODE[mode].label}
           </button>
         </div>
+
+        {/* Client-Side Runtime & Offline Model Status */}
+        {caps && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/40 px-3 py-1.5 text-[11px] text-slate-400">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 font-mono text-sky-300">
+                <Cpu className="h-3 w-3" />
+                {caps.accelerator === 'webgpu' ? 'WebGPU' : 'WASM CPU'}
+              </span>
+              <span className="text-slate-600">•</span>
+              <span>
+                Plan AI:{' '}
+                {caps.planModelStatus === 'cached'
+                  ? 'ONNX Cached'
+                  : caps.planModelStatus === 'local'
+                    ? 'ONNX Ready'
+                    : 'OpenCV Fallback'}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 ${
+                caps.online ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              {caps.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+              {caps.online ? 'Zero-API Local' : 'Offline Ready'}
+            </span>
+          </div>
+        )}
 
         {progress && (
           <div className="mt-4 space-y-1.5">
