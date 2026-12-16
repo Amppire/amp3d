@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import earcut from 'earcut';
-import type { OpenSchemDocument, OpenSchemWall } from '@openschem/schema';
+import type { OpenSchemDocument, OpenSchemFixture, OpenSchemWall } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
 
 const MM_TO_M = 0.001;
@@ -264,6 +264,98 @@ function FloorSlabMesh({
   );
 }
 
+function FixtureMesh({
+  fixture,
+  onLaserHit,
+}: {
+  fixture: OpenSchemFixture;
+  onLaserHit?: (pt: THREE.Vector3) => void;
+}) {
+  const selection = useStudioStore((s) => s.selection);
+  const activeTool = useStudioStore((s) => s.activeTool);
+  const setSelection = useStudioStore((s) => s.setSelection);
+
+  const w = fixture.widthMm * MM_TO_M;
+  const d = fixture.depthMm * MM_TO_M;
+  const h = fixture.heightMm * MM_TO_M;
+  const elev = fixture.elevationMm * MM_TO_M;
+  const isSelected = selection?.kind === 'fixture' && selection.id === fixture.id;
+  const baseColor = isSelected ? '#38bdf8' : fixture.color ?? '#475569';
+
+  const handleClick = (e: { stopPropagation: () => void; point: THREE.Vector3 }) => {
+    e.stopPropagation();
+    if (activeTool === 'laser_measure' && onLaserHit) {
+      onLaserHit(e.point.clone());
+      return;
+    }
+    setSelection({ kind: 'fixture', id: fixture.id });
+  };
+
+  return (
+    <group
+      name={`fixture_${fixture.id}`}
+      position={[fixture.x * MM_TO_M, elev, fixture.y * MM_TO_M]}
+      rotation={[0, (-fixture.rotationDeg * Math.PI) / 180, 0]}
+      onClick={handleClick}
+    >
+      {fixture.category === 'sofa' || fixture.category === 'chair' ? (
+        <>
+          {/* Seat base */}
+          <mesh position={[0, h * 0.25, d * 0.05]} castShadow receiveShadow>
+            <boxGeometry args={[w, h * 0.5, d * 0.9]} />
+            <meshStandardMaterial color={baseColor} roughness={0.8} />
+          </mesh>
+          {/* Backrest */}
+          <mesh position={[0, h * 0.65, -d * 0.38]} castShadow receiveShadow>
+            <boxGeometry args={[w, h * 0.7, d * 0.24]} />
+            <meshStandardMaterial color={baseColor} roughness={0.8} />
+          </mesh>
+        </>
+      ) : fixture.category === 'bed' ? (
+        <>
+          {/* Mattress & frame */}
+          <mesh position={[0, h * 0.45, 0]} castShadow receiveShadow>
+            <boxGeometry args={[w, h * 0.9, d]} />
+            <meshStandardMaterial color={baseColor} roughness={0.85} />
+          </mesh>
+          {/* Headboard */}
+          <mesh position={[0, h * 0.95, -d / 2 + 0.05]} castShadow receiveShadow>
+            <boxGeometry args={[w, h * 1.1, 0.1]} />
+            <meshStandardMaterial color="#334155" roughness={0.7} />
+          </mesh>
+        </>
+      ) : fixture.category === 'table' || fixture.category === 'desk' ? (
+        <>
+          {/* Tabletop */}
+          <mesh position={[0, h - 0.03, 0]} castShadow receiveShadow>
+            <boxGeometry args={[w, 0.06, d]} />
+            <meshStandardMaterial color={baseColor} roughness={0.55} />
+          </mesh>
+          {/* 4 legs */}
+          {(
+            [
+              [-w / 2 + 0.05, -d / 2 + 0.05],
+              [w / 2 - 0.05, -d / 2 + 0.05],
+              [-w / 2 + 0.05, d / 2 - 0.05],
+              [w / 2 - 0.05, d / 2 - 0.05],
+            ] as const
+          ).map(([lx, lz], idx) => (
+            <mesh key={idx} position={[lx, (h - 0.06) / 2, lz]} castShadow>
+              <boxGeometry args={[0.05, h - 0.06, 0.05]} />
+              <meshStandardMaterial color="#1e293b" roughness={0.6} />
+            </mesh>
+          ))}
+        </>
+      ) : (
+        <mesh position={[0, h / 2, 0]} castShadow receiveShadow>
+          <boxGeometry args={[w, h, d]} />
+          <meshStandardMaterial color={baseColor} roughness={0.65} />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
 export function ProceduralBuilding({ buildingRef, onLaserHit }: ProceduralBuildingProps) {
   const doc = useStudioStore((s) => s.document);
   const cameraMode = useStudioStore((s) => s.cameraMode);
@@ -281,6 +373,9 @@ export function ProceduralBuilding({ buildingRef, onLaserHit }: ProceduralBuildi
       ))}
       {Object.values(doc.rooms).map((room) => (
         <FloorSlabMesh key={room.id} nodeIds={room.nodeIds} doc={doc} />
+      ))}
+      {Object.values(doc.fixtures ?? {}).map((fixture) => (
+        <FixtureMesh key={fixture.id} fixture={fixture} onLaserHit={onLaserHit} />
       ))}
     </group>
   );
