@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Eye, EyeOff, Lock, PanelRightClose, PanelRightOpen, Trash2, Unlock } from 'lucide-react';
+import { Eye, EyeOff, Lock, PanelRightClose, PanelRightOpen, RotateCw, Trash2, Unlock } from 'lucide-react';
 import type { LengthUnit, OpenSchemOpening } from '@openschem/schema';
 import { formatArea, formatLength, parseLengthInput } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
@@ -122,6 +122,8 @@ export function InspectorPanel() {
   const updateOpening = useStudioStore((s) => s.updateOpening);
   const deleteOpening = useStudioStore((s) => s.deleteOpening);
   const renameRoom = useStudioStore((s) => s.renameRoom);
+  const updateFixture = useStudioStore((s) => s.updateFixture);
+  const deleteFixture = useStudioStore((s) => s.deleteFixture);
   const setShowReference2D = useStudioStore((s) => s.setShowReference2D);
   const setShowGhostPointCloud = useStudioStore((s) => s.setShowGhostPointCloud);
 
@@ -131,6 +133,8 @@ export function InspectorPanel() {
     selection?.kind === 'node' ? doc.nodes[selection.id] : undefined;
   const selectedRoom =
     selection?.kind === 'room' ? doc.rooms[selection.id] : undefined;
+  const selectedFixture =
+    selection?.kind === 'fixture' ? doc.fixtures?.[selection.id] : undefined;
   const selectedOpeningWall =
     selection?.kind === 'opening' && selection.parentWallId
       ? doc.walls[selection.parentWallId]
@@ -373,6 +377,89 @@ export function InspectorPanel() {
               <span className="font-mono">
                 {formatArea(getRoomAreaSqMm(doc, selectedRoom), doc.displayUnit)}
               </span>
+            </div>
+          </div>
+        )}
+
+        {selectedFixture && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sky-400">Fixture</span>
+              <button
+                onClick={() => deleteFixture(selectedFixture.id)}
+                className="rounded p-1 text-red-400 hover:bg-red-500/15"
+                title="Delete fixture (Backspace/Del)"
+                aria-label="Delete fixture"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Name</label>
+              <input
+                value={selectedFixture.name}
+                onChange={(e) => updateFixture(selectedFixture.id, { name: e.target.value })}
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100 outline-none focus:border-sky-500"
+              />
+            </div>
+
+            <LengthField
+              label="Width"
+              valueMm={selectedFixture.widthMm}
+              unit={doc.displayUnit}
+              minMm={100}
+              onCommit={(mm) => updateFixture(selectedFixture.id, { widthMm: mm })}
+            />
+            <LengthField
+              label="Depth"
+              valueMm={selectedFixture.depthMm}
+              unit={doc.displayUnit}
+              minMm={100}
+              onCommit={(mm) => updateFixture(selectedFixture.id, { depthMm: mm })}
+            />
+            <LengthField
+              label="Height"
+              valueMm={selectedFixture.heightMm}
+              unit={doc.displayUnit}
+              minMm={100}
+              onCommit={(mm) => updateFixture(selectedFixture.id, { heightMm: mm })}
+            />
+            <LengthField
+              label="Elevation"
+              valueMm={selectedFixture.elevationMm}
+              unit={doc.displayUnit}
+              minMm={0}
+              onCommit={(mm) => updateFixture(selectedFixture.id, { elevationMm: mm })}
+            />
+
+            <div>
+              <label className="mb-1 block text-[11px] text-slate-400">Rotation (deg)</label>
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  value={Math.round(selectedFixture.rotationDeg)}
+                  onChange={(e) =>
+                    updateFixture(selectedFixture.id, {
+                      rotationDeg: ((Number(e.target.value) % 360) + 360) % 360,
+                    })
+                  }
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-slate-100 outline-none focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateFixture(selectedFixture.id, {
+                      rotationDeg: (selectedFixture.rotationDeg + 90) % 360,
+                    })
+                  }
+                  className="flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                  title="Rotate 90° clockwise"
+                >
+                  <RotateCw className="h-3 w-3" />
+                  90°
+                </button>
+              </div>
             </div>
           </div>
         )}

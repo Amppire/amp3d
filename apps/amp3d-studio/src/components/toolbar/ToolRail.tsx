@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Armchair,
   DoorOpen,
   MousePointer2,
   PenLine,
@@ -40,6 +41,8 @@ export function selectStudioTool(tool: StudioToolDef) {
 
 export function ToolRail() {
   const activeTool = useStudioStore((s) => s.activeTool);
+  const fixtureCatalogOpen = useStudioStore((s) => s.fixtureCatalogOpen);
+  const setFixtureCatalogOpen = useStudioStore((s) => s.setFixtureCatalogOpen);
 
   const primaryTools = STUDIO_TOOLS.filter((t) => t.scope === 'both');
   const draftingTools = STUDIO_TOOLS.filter((t) => t.scope === '2d');
@@ -95,6 +98,23 @@ export function ToolRail() {
       </div>
 
       {measure3DTools.map(renderButton)}
+
+      <div className="my-1 h-px w-full bg-slate-800" />
+
+      <button
+        onClick={() => setFixtureCatalogOpen(!fixtureCatalogOpen)}
+        aria-label="Fixtures & Furniture Catalog"
+        aria-pressed={fixtureCatalogOpen}
+        title="Fixtures & Furniture Catalog"
+        className={`flex w-12 flex-col items-center justify-center gap-0.5 rounded-lg py-2 transition ${
+          fixtureCatalogOpen
+            ? 'bg-sky-600/90 text-white shadow-sm'
+            : 'text-slate-400 hover:bg-slate-800/80 hover:text-slate-100'
+        }`}
+      >
+        <Armchair className="h-4 w-4 shrink-0" />
+        <span className="text-[10px] font-medium leading-none">Items</span>
+      </button>
     </aside>
   );
 }

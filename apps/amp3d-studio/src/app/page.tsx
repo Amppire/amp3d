@@ -10,6 +10,7 @@ import { InspectorPanel } from '@/components/toolbar/InspectorPanel';
 import { ExportMenu } from '@/components/toolbar/ExportMenu';
 import { ImportModal } from '@/components/toolbar/ImportModal';
 import { ProjectsDrawer } from '@/components/toolbar/ProjectsDrawer';
+import { FixtureCatalogDrawer } from '@/components/toolbar/FixtureCatalogDrawer';
 import { STUDIO_TOOLS, ToolRail, selectStudioTool } from '@/components/toolbar/ToolRail';
 
 const DraftingStage = dynamic(
@@ -131,6 +132,9 @@ export default function Amp3DStudioPage() {
         } else if (state.selection?.kind === 'opening' && state.selection.parentWallId) {
           e.preventDefault();
           state.deleteOpening(state.selection.parentWallId, state.selection.id);
+        } else if (state.selection?.kind === 'fixture') {
+          e.preventDefault();
+          state.deleteFixture(state.selection.id);
         }
         return;
       }
@@ -292,9 +296,10 @@ export default function Amp3DStudioPage() {
         </div>
       </header>
 
-      {/* Main Studio Body: Dedicated Left Tool Rail + Viewport(s) + Right Inspector */}
+      {/* Main Studio Body: Dedicated Left Tool Rail + Catalog + Viewport(s) + Right Inspector */}
       <main className="flex min-h-0 flex-1">
         <ToolRail />
+        <FixtureCatalogDrawer />
 
         <div ref={workspaceRef} className="flex min-h-0 min-w-0 flex-1">
           {(viewLayout === 'split' || viewLayout === '2d') && (
