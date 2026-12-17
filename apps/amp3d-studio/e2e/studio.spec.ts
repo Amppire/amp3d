@@ -48,6 +48,7 @@ test.describe('Amp3D Studio E2E', () => {
     await renameInput.press('Enter');
 
     await expect(page.getByTitle('Open saved projects')).toContainText('E2E Persisted Loft');
+    await expect(page.getByLabel('Saved locally')).toBeVisible();
 
     // Reload browser and confirm IndexedDB restores the project automatically
     await page.reload();
@@ -105,5 +106,28 @@ test.describe('Amp3D Studio E2E', () => {
     } finally {
       await context.setOffline(false);
     }
+  });
+
+  test('places, rotates, and deletes a parametric fixture from the catalog', async ({ page }) => {
+    await page.goto('/');
+
+    // Open Fixtures catalog from ToolRail
+    await page.getByRole('button', { name: /Fixtures & Furniture Catalog/i }).click();
+    await expect(page.getByText('Fixtures & Furniture')).toBeVisible();
+
+    // Place a 3-Seat Sofa
+    await page.getByRole('button', { name: /3-Seat Sofa/i }).click();
+
+    // Inspector should immediately select and display Fixture properties
+    await expect(page.getByText('Fixture', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /90°/i }).click();
+
+    // Switch to 3D Split view to confirm WebGL renders the placed fixture without errors
+    await page.getByRole('button', { name: 'split', exact: true }).click();
+    await expect(page.locator('canvas').count()).resolves.toBeGreaterThanOrEqual(2);
+
+    // Delete fixture via Inspector button
+    await page.getByRole('button', { name: 'Delete fixture' }).click();
+    await expect(page.getByText('Fixture', { exact: true })).toBeHidden();
   });
 });
