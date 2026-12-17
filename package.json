@@ -12,6 +12,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:e2e": "pnpm --filter amp3d-studio test:e2e",
+    "models:check": "node scripts/check-models.mjs",
     "lint": "turbo run lint",
     "clean": "turbo run clean"
   },
