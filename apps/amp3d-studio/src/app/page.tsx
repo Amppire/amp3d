@@ -53,6 +53,9 @@ export default function Amp3DStudioPage() {
   const setCameraMode = useStudioStore((s) => s.setCameraMode);
   const setViewLayout = useStudioStore((s) => s.setViewLayout);
   const setDisplayUnit = useStudioStore((s) => s.setDisplayUnit);
+  const setShowReference2D = useStudioStore((s) => s.setShowReference2D);
+  const setReferenceOpacity = useStudioStore((s) => s.setReferenceOpacity);
+  const setShowGhostPointCloud = useStudioStore((s) => s.setShowGhostPointCloud);
   const setImportModalOpen = useStudioStore((s) => s.setImportModalOpen);
   const setProjectsDrawerOpen = useStudioStore((s) => s.setProjectsDrawerOpen);
   const hydrateFromStorage = useStudioStore((s) => s.hydrateFromStorage);
@@ -106,6 +109,12 @@ export default function Amp3DStudioPage() {
   // Global keyboard shortcuts (Undo/Redo, Delete, Tool hotkeys)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        useStudioStore.getState().setActiveTool('select');
+        useStudioStore.getState().setSelection(null);
+        return;
+      }
+
       const target = e.target;
       if (
         target instanceof HTMLInputElement ||

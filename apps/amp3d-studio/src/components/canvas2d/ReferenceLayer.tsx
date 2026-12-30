@@ -7,9 +7,10 @@ import type { OpenSchemReferenceLayer } from '@openschem/schema';
 interface ReferenceLayerProps {
   reference?: OpenSchemReferenceLayer;
   visible: boolean;
+  opacity?: number;
 }
 
-export function ReferenceLayer({ reference, visible }: ReferenceLayerProps) {
+export function ReferenceLayer({ reference, visible, opacity = 0.35 }: ReferenceLayerProps) {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
 
   useEffect(() => {
@@ -43,7 +44,7 @@ export function ReferenceLayer({ reference, visible }: ReferenceLayerProps) {
         y={oy}
         width={widthMm}
         height={heightMm}
-        opacity={0.35}
+        opacity={opacity}
       />
     </Layer>
   );

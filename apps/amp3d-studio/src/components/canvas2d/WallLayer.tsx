@@ -142,26 +142,37 @@ export function WallLayer({
                     strokeWidth={1 * invScale}
                   />
                   {isDoor ? (
-                    <>
-                      {/* Door leaf */}
-                      <Line
-                        points={[0, -wall.thicknessMm / 2, 0, -wall.thicknessMm / 2 - op.widthMm]}
-                        stroke={isOpSelected ? '#f59e0b' : '#38bdf8'}
-                        strokeWidth={2 * invScale}
-                      />
-                      {/* Door swing arc */}
-                      <Arc
-                        x={0}
-                        y={-wall.thicknessMm / 2}
-                        innerRadius={op.widthMm}
-                        outerRadius={op.widthMm}
-                        angle={90}
-                        rotation={-90}
-                        stroke={isOpSelected ? '#f59e0b' : 'rgba(56, 189, 248, 0.6)'}
-                        strokeWidth={1 * invScale}
-                        dash={[6 * invScale, 4 * invScale]}
-                      />
-                    </>
+                    (() => {
+                      const swing = op.swingDirection ?? 'in-left';
+                      const isRight = swing === 'in-right' || swing === 'out-right';
+                      const isOut = swing === 'out-left' || swing === 'out-right';
+                      const hingeX = isRight ? op.widthMm : 0;
+                      const hingeY = isOut ? wall.thicknessMm / 2 : -wall.thicknessMm / 2;
+                      const leafEndY = isOut ? hingeY + op.widthMm : hingeY - op.widthMm;
+                      const arcRot = isOut ? (isRight ? 90 : 0) : isRight ? 180 : -90;
+                      return (
+                        <>
+                          {/* Door leaf */}
+                          <Line
+                            points={[hingeX, hingeY, hingeX, leafEndY]}
+                            stroke={isOpSelected ? '#f59e0b' : '#38bdf8'}
+                            strokeWidth={2 * invScale}
+                          />
+                          {/* Door swing arc */}
+                          <Arc
+                            x={hingeX}
+                            y={hingeY}
+                            innerRadius={op.widthMm}
+                            outerRadius={op.widthMm}
+                            angle={90}
+                            rotation={arcRot}
+                            stroke={isOpSelected ? '#f59e0b' : 'rgba(56, 189, 248, 0.6)'}
+                            strokeWidth={1 * invScale}
+                            dash={[6 * invScale, 4 * invScale]}
+                          />
+                        </>
+                      );
+                    })()
                   ) : (
                     /* Window glazing centerline */
                     <Line

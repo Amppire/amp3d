@@ -206,6 +206,7 @@ export interface StudioState {
   viewLayout: ViewLayout;
   selection: SelectionState | null;
   showReference2D: boolean;
+  referenceOpacity: number;
   showGhostPointCloud: boolean;
   ghostPointCloud: Float32Array | null;
   importModalOpen: boolean;
@@ -223,6 +224,7 @@ export interface StudioState {
   setViewLayout: (layout: ViewLayout) => void;
   setSelection: (selection: SelectionState | null) => void;
   setShowReference2D: (show: boolean) => void;
+  setReferenceOpacity: (opacity: number) => void;
   setShowGhostPointCloud: (show: boolean) => void;
   setGhostPointCloud: (pc: Float32Array | null) => void;
   setImportModalOpen: (open: boolean) => void;
@@ -262,6 +264,7 @@ export interface StudioState {
   ) => void;
   deleteOpening: (wallId: string, openingId: string) => void;
   renameRoom: (roomId: string, name: string) => void;
+  setRoomMaterial: (roomId: string, floorMaterial: string) => void;
   calibrateScale: (
     p1: { x: number; y: number },
     p2: { x: number; y: number },
@@ -278,6 +281,7 @@ export const useStudioStore = create<StudioState>()(
       viewLayout: '2d',
       selection: null,
       showReference2D: true,
+      referenceOpacity: 0.35,
       showGhostPointCloud: true,
       ghostPointCloud: null,
       importModalOpen: false,
@@ -304,6 +308,7 @@ export const useStudioStore = create<StudioState>()(
       setViewLayout: (viewLayout) => set({ viewLayout }),
       setSelection: (selection) => set({ selection }),
       setShowReference2D: (showReference2D) => set({ showReference2D }),
+      setReferenceOpacity: (referenceOpacity) => set({ referenceOpacity }),
       setShowGhostPointCloud: (showGhostPointCloud) => set({ showGhostPointCloud }),
       setGhostPointCloud: (ghostPointCloud) => set({ ghostPointCloud }),
       setImportModalOpen: (importModalOpen) => set({ importModalOpen }),
@@ -801,6 +806,21 @@ export const useStudioStore = create<StudioState>()(
               rooms: {
                 ...state.document.rooms,
                 [roomId]: { ...room, name },
+              },
+            },
+          };
+        }),
+
+      setRoomMaterial: (roomId, floorMaterial) =>
+        set((state) => {
+          const room = state.document.rooms[roomId];
+          if (!room) return state;
+          return {
+            document: {
+              ...state.document,
+              rooms: {
+                ...state.document.rooms,
+                [roomId]: { ...room, floorMaterial },
               },
             },
           };
