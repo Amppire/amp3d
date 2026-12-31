@@ -5,11 +5,58 @@ import { temporal } from 'zundo';
 import type {
   LengthUnit,
   OpenSchemDocument,
+  OpenSchemFixture,
   OpenSchemOpening,
+  OpenSchemRoom,
   OpenSchemWall,
 } from '@openschem/schema';
 import { createEmptyDocument } from '@openschem/schema';
 import { applyTwoPointScale, extractRoomPolygons } from '@openschem/core';
+import {
+  deleteProject,
+  getLastActiveProjectId,
+  getProject,
+  listProjects,
+  saveProject,
+  setLastActiveProjectId,
+  type SavedProject,
+} from '@/lib/projectStore';
+import { deletePointCloud, loadPointCloud, savePointCloud } from '@/lib/pointCloudStore';
+
+function recomputeRoomsPreservingNames(
+  doc: OpenSchemDocument,
+  prevRooms: Record<string, OpenSchemRoom>
+): Record<string, OpenSchemRoom> {
+  const nextRooms = extractRoomPolygons(doc);
+  const prevList = Object.values(prevRooms);
+  const usedPrevIds = new Set<string>();
+
+  for (const room of Object.values(nextRooms)) {
+    const nodeSet = new Set(room.nodeIds);
+    let bestMatch: OpenSchemRoom | undefined;
+    let bestScore = 0;
+
+    for (const prev of prevList) {
+      if (usedPrevIds.has(prev.id)) continue;
+      let shared = 0;
+      for (const nid of prev.nodeIds) {
+        if (nodeSet.has(nid)) shared += 1;
+      }
+      const union = nodeSet.size + prev.nodeIds.length - shared;
+      const score = union > 0 ? shared / union : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = prev;
+      }
+    }
+
+    if (bestMatch && bestScore >= 0.5) {
+      usedPrevIds.add(bestMatch.id);
+      room.name = bestMatch.name;
+    }
+  }
+  return nextRooms;
+}
 
 export type StudioTool =
   | 'select'
@@ -29,7 +76,7 @@ function nextId(prefix: string): string {
 }
 
 export interface SelectionState {
-  kind: 'wall' | 'node' | 'opening' | 'room';
+  kind: 'wall' | 'node' | 'opening' | 'room' | 'fixture';
   id: string;
   parentWallId?: string;
 }
@@ -163,6 +210,11 @@ export interface StudioState {
   showGhostPointCloud: boolean;
   ghostPointCloud: Float32Array | null;
   importModalOpen: boolean;
+  projects: SavedProject[];
+  projectsDrawerOpen: boolean;
+  fixtureCatalogOpen: boolean;
+  saveStatus: 'idle' | 'saving' | 'saved';
+  isHydrated: boolean;
 
   // Actions
   setDocument: (doc: OpenSchemDocument, pointCloud?: Float32Array | null) => void;
@@ -176,6 +228,19 @@ export interface StudioState {
   setShowGhostPointCloud: (show: boolean) => void;
   setGhostPointCloud: (pc: Float32Array | null) => void;
   setImportModalOpen: (open: boolean) => void;
+  setProjectsDrawerOpen: (open: boolean) => void;
+  setFixtureCatalogOpen: (open: boolean) => void;
+  addFixture: (fixture: Omit<OpenSchemFixture, 'id'>) => void;
+  moveFixture: (fixtureId: string, x: number, y: number) => void;
+  updateFixture: (fixtureId: string, patch: Partial<Omit<OpenSchemFixture, 'id'>>) => void;
+  deleteFixture: (fixtureId: string) => void;
+  hydrateFromStorage: () => Promise<void>;
+  persistCurrentDocument: () => Promise<boolean>;
+  createNewProject: (template?: 'blank' | 'starter', name?: string) => Promise<void>;
+  openProject: (id: string) => Promise<void>;
+  duplicateProject: (id: string) => Promise<void>;
+  renameProject: (id: string, name: string) => Promise<void>;
+  deleteProjectById: (id: string) => Promise<void>;
 
   moveNode: (nodeId: string, x: number, y: number) => void;
   toggleNodeLock: (nodeId: string) => void;
@@ -209,17 +274,22 @@ export interface StudioState {
 
 export const useStudioStore = create<StudioState>()(
   temporal(
-    (set) => ({
+    (set, get) => ({
       document: createStarterDocument(),
       activeTool: 'select',
       cameraMode: 'dollhouse',
-      viewLayout: 'split',
+      viewLayout: '2d',
       selection: null,
       showReference2D: true,
       referenceOpacity: 0.35,
       showGhostPointCloud: true,
       ghostPointCloud: null,
       importModalOpen: false,
+      projects: [],
+      projectsDrawerOpen: false,
+      fixtureCatalogOpen: false,
+      saveStatus: 'idle',
+      isHydrated: false,
 
       setDocument: (doc, pointCloud) =>
         set((state) => ({
@@ -242,6 +312,292 @@ export const useStudioStore = create<StudioState>()(
       setShowGhostPointCloud: (showGhostPointCloud) => set({ showGhostPointCloud }),
       setGhostPointCloud: (ghostPointCloud) => set({ ghostPointCloud }),
       setImportModalOpen: (importModalOpen) => set({ importModalOpen }),
+      setProjectsDrawerOpen: (projectsDrawerOpen) => set({ projectsDrawerOpen }),
+      setFixtureCatalogOpen: (fixtureCatalogOpen) => set({ fixtureCatalogOpen }),
+
+      addFixture: (fixture) =>
+        set((state) => {
+          const id = nextId('fix');
+          const created: OpenSchemFixture = { ...fixture, id };
+          return {
+            document: {
+              ...state.document,
+              fixtures: {
+                ...(state.document.fixtures ?? {}),
+                [id]: created,
+              },
+            },
+            selection: { kind: 'fixture', id },
+            activeTool: 'select',
+          };
+        }),
+
+      moveFixture: (fixtureId, x, y) =>
+        set((state) => {
+          const existing = state.document.fixtures?.[fixtureId];
+          if (!existing) return state;
+          return {
+            document: {
+              ...state.document,
+              fixtures: {
+                ...state.document.fixtures,
+                [fixtureId]: { ...existing, x, y },
+              },
+            },
+          };
+        }),
+
+      updateFixture: (fixtureId, patch) =>
+        set((state) => {
+          const existing = state.document.fixtures?.[fixtureId];
+          if (!existing) return state;
+          return {
+            document: {
+              ...state.document,
+              fixtures: {
+                ...state.document.fixtures,
+                [fixtureId]: { ...existing, ...patch },
+              },
+            },
+          };
+        }),
+
+      deleteFixture: (fixtureId) =>
+        set((state) => {
+          const fixtures = { ...(state.document.fixtures ?? {}) };
+          if (!fixtures[fixtureId]) return state;
+          delete fixtures[fixtureId];
+          return {
+            document: {
+              ...state.document,
+              fixtures,
+            },
+            selection: state.selection?.id === fixtureId ? null : state.selection,
+          };
+        }),
+
+      hydrateFromStorage: async () => {
+        try {
+          let projects = await listProjects();
+          if (projects.length === 0) {
+            const initialDoc = get().document;
+            await saveProject(initialDoc);
+            setLastActiveProjectId(initialDoc.id);
+            projects = await listProjects();
+            set({ projects, isHydrated: true, saveStatus: 'saved' });
+            return;
+          }
+
+          const lastId = getLastActiveProjectId();
+          const active =
+            (lastId ? projects.find((p) => p.id === lastId) : undefined) ?? projects[0]!;
+          let pc: Float32Array | null = null;
+          if (active.document.reference?.pointCloudBinaryKey) {
+            try {
+              pc = await loadPointCloud(active.document.reference.pointCloudBinaryKey);
+            } catch {
+              pc = null;
+            }
+          }
+
+          setLastActiveProjectId(active.id);
+          set({
+            document: active.document,
+            ghostPointCloud: pc,
+            projects,
+            selection: null,
+            isHydrated: true,
+            saveStatus: 'saved',
+          });
+          useStudioStore.temporal.getState().clear();
+        } catch {
+          // Keep isHydrated false so autosave cannot overwrite persisted work with defaults
+        }
+      },
+
+      persistCurrentDocument: async () => {
+        const doc = get().document;
+        set({ saveStatus: 'saving' });
+        try {
+          await saveProject(doc);
+          setLastActiveProjectId(doc.id);
+          const projects = await listProjects();
+          set({ projects, saveStatus: 'saved' });
+          return true;
+        } catch {
+          set({ saveStatus: 'idle' });
+          return false;
+        }
+      },
+
+      createNewProject: async (template = 'blank', name) => {
+        const flushed = await get().persistCurrentDocument();
+        if (!flushed) return;
+
+        const id = `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const doc =
+          template === 'starter'
+            ? {
+                ...createStarterDocument(),
+                id,
+                name: name ?? 'Starter 2-Room Studio',
+              }
+            : createEmptyDocument({
+                id,
+                name: name ?? 'Untitled Space',
+                displayUnit: get().document.displayUnit,
+              });
+
+        await saveProject(doc);
+        setLastActiveProjectId(doc.id);
+        const projects = await listProjects();
+        set({
+          document: doc,
+          ghostPointCloud: null,
+          selection: null,
+          projects,
+          projectsDrawerOpen: false,
+          saveStatus: 'saved',
+        });
+        useStudioStore.temporal.getState().clear();
+      },
+
+      openProject: async (id) => {
+        const flushed = await get().persistCurrentDocument();
+        if (!flushed) return;
+
+        const saved = await getProject(id);
+        if (!saved) return;
+        let pc: Float32Array | null = null;
+        if (saved.document.reference?.pointCloudBinaryKey) {
+          try {
+            pc = await loadPointCloud(saved.document.reference.pointCloudBinaryKey);
+          } catch {
+            pc = null;
+          }
+        }
+        setLastActiveProjectId(saved.id);
+        set({
+          document: saved.document,
+          ghostPointCloud: pc,
+          selection: null,
+          projectsDrawerOpen: false,
+          saveStatus: 'saved',
+        });
+        useStudioStore.temporal.getState().clear();
+      },
+
+      duplicateProject: async (id) => {
+        const flushed = await get().persistCurrentDocument();
+        if (!flushed) return;
+
+        const liveDoc = get().document;
+        const saved = liveDoc.id === id ? null : await getProject(id);
+        const sourceDoc = liveDoc.id === id ? liveDoc : saved?.document ?? null;
+        if (!sourceDoc) return;
+
+        const newId = `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const cloned: OpenSchemDocument = {
+          ...structuredClone(sourceDoc),
+          id: newId,
+          name: `${sourceDoc.name} (Copy)`,
+        };
+
+        let copiedCloud: Float32Array | null = null;
+        if (cloned.reference?.pointCloudBinaryKey) {
+          const sourceKey = cloned.reference.pointCloudBinaryKey;
+          const newCloudKey = `pc_${newId}`;
+          try {
+            const existingCloud =
+              liveDoc.id === id && get().ghostPointCloud
+                ? get().ghostPointCloud
+                : await loadPointCloud(sourceKey);
+            if (existingCloud) {
+              copiedCloud = existingCloud;
+              await savePointCloud(newCloudKey, existingCloud);
+              cloned.reference.pointCloudBinaryKey = newCloudKey;
+            }
+          } catch {
+            // Keep existing key if copying fails; deleteProjectById checks shared references
+          }
+        }
+
+        await saveProject(cloned);
+        setLastActiveProjectId(cloned.id);
+        const projects = await listProjects();
+        set({
+          document: cloned,
+          ghostPointCloud: copiedCloud,
+          selection: null,
+          projects,
+          saveStatus: 'saved',
+        });
+        useStudioStore.temporal.getState().clear();
+      },
+
+      renameProject: async (id, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        const state = get();
+        set({ saveStatus: 'saving' });
+        if (state.document.id === id) {
+          const updated = { ...state.document, name: trimmed };
+          set({ document: updated });
+          await saveProject(updated);
+        } else {
+          const saved = await getProject(id);
+          if (!saved) return;
+          await saveProject({ ...saved.document, name: trimmed });
+        }
+        const projects = await listProjects();
+        set({ projects, saveStatus: 'saved' });
+      },
+
+      deleteProjectById: async (id) => {
+        const saved = await getProject(id);
+        const cloudKey = saved?.document.reference?.pointCloudBinaryKey;
+        await deleteProject(id);
+        let projects = await listProjects();
+        if (
+          cloudKey &&
+          !projects.some((p) => p.document.reference?.pointCloudBinaryKey === cloudKey)
+        ) {
+          await deletePointCloud(cloudKey);
+        }
+
+        if (get().document.id === id) {
+          if (projects.length > 0) {
+            const next = projects[0]!;
+            let pc: Float32Array | null = null;
+            if (next.document.reference?.pointCloudBinaryKey) {
+              pc = await loadPointCloud(next.document.reference.pointCloudBinaryKey);
+            }
+            setLastActiveProjectId(next.id);
+            set({
+              document: next.document,
+              ghostPointCloud: pc,
+              selection: null,
+              projects,
+              saveStatus: 'saved',
+            });
+          } else {
+            const fallback = createStarterDocument();
+            await saveProject(fallback);
+            setLastActiveProjectId(fallback.id);
+            projects = await listProjects();
+            set({
+              document: fallback,
+              ghostPointCloud: null,
+              selection: null,
+              projects,
+              saveStatus: 'saved',
+            });
+          }
+          useStudioStore.temporal.getState().clear();
+        } else {
+          set({ projects });
+        }
+      },
 
       moveNode: (nodeId, x, y) =>
         set((state) => {
@@ -254,7 +610,7 @@ export const useStudioStore = create<StudioState>()(
               [nodeId]: { ...existing, x, y },
             },
           };
-          nextDoc.rooms = extractRoomPolygons(nextDoc);
+          nextDoc.rooms = recomputeRoomsPreservingNames(nextDoc, state.document.rooms);
           return { document: nextDoc };
         }),
 
@@ -299,7 +655,7 @@ export const useStudioStore = create<StudioState>()(
               },
             },
           };
-          nextDoc.rooms = extractRoomPolygons(nextDoc);
+          nextDoc.rooms = recomputeRoomsPreservingNames(nextDoc, state.document.rooms);
           return { document: nextDoc, selection: { kind: 'wall', id: wallId } };
         }),
 
@@ -346,7 +702,7 @@ export const useStudioStore = create<StudioState>()(
             },
             walls,
           };
-          nextDoc.rooms = extractRoomPolygons(nextDoc);
+          nextDoc.rooms = recomputeRoomsPreservingNames(nextDoc, state.document.rooms);
           return { document: nextDoc };
         });
         return createdNodeId;
@@ -384,7 +740,7 @@ export const useStudioStore = create<StudioState>()(
               },
             },
           };
-          nextDoc.rooms = extractRoomPolygons(nextDoc);
+          nextDoc.rooms = recomputeRoomsPreservingNames(nextDoc, state.document.rooms);
           return { document: nextDoc };
         }),
 
@@ -417,7 +773,7 @@ export const useStudioStore = create<StudioState>()(
             if (!usedNodes.has(nid)) delete nodes[nid];
           }
           const nextDoc: OpenSchemDocument = { ...state.document, nodes, walls };
-          nextDoc.rooms = extractRoomPolygons(nextDoc);
+          nextDoc.rooms = recomputeRoomsPreservingNames(nextDoc, state.document.rooms);
           return {
             document: nextDoc,
             selection: state.selection?.id === wallId ? null : state.selection,
@@ -517,12 +873,13 @@ export const useStudioStore = create<StudioState>()(
       calibrateScale: (p1, p2, targetDistanceMm) =>
         set((state) => {
           const scaled = applyTwoPointScale(state.document, p1, p2, targetDistanceMm);
-          scaled.rooms = extractRoomPolygons(scaled);
+          scaled.rooms = recomputeRoomsPreservingNames(scaled, state.document.rooms);
           return { document: scaled, activeTool: 'select' };
         }),
     }),
     {
       partialize: (state) => ({ document: state.document }),
+      equality: (pastState, currentState) => pastState.document === currentState.document,
       limit: 50,
     }
   )

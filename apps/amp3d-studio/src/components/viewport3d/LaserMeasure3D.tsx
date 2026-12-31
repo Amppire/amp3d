@@ -1,16 +1,20 @@
 'use client';
 
-import { useState } from 'react';
 import * as THREE from 'three';
 import { Html, Line } from '@react-three/drei';
 import { type ThreeEvent } from '@react-three/fiber';
 import { formatLength } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
 
-export function LaserMeasure3D() {
+interface LaserMeasure3DProps {
+  points: THREE.Vector3[];
+  onAddPoint: (pt: THREE.Vector3) => void;
+  onClear: () => void;
+}
+
+export function LaserMeasure3D({ points, onAddPoint, onClear }: LaserMeasure3DProps) {
   const activeTool = useStudioStore((s) => s.activeTool);
   const displayUnit = useStudioStore((s) => s.document.displayUnit);
-  const [points, setPoints] = useState<THREE.Vector3[]>([]);
 
   if (activeTool !== 'laser_measure' && points.length === 0) {
     return null;
@@ -19,8 +23,7 @@ export function LaserMeasure3D() {
   const handlePointerClick = (e: ThreeEvent<MouseEvent>) => {
     if (activeTool !== 'laser_measure') return;
     e.stopPropagation();
-    const hit = e.point.clone();
-    setPoints((prev) => (prev.length >= 2 ? [hit] : [...prev, hit]));
+    onAddPoint(e.point.clone());
   };
 
   const p1 = points[0];
@@ -33,11 +36,11 @@ export function LaserMeasure3D() {
 
   return (
     <group onClick={handlePointerClick}>
-      {/* Invisible ground plane catch for clicking floor points */}
+      {/* Transparent ground plane catch for clicking floor points */}
       {activeTool === 'laser_measure' && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.001, 0]} visible={false}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}>
           <planeGeometry args={[100, 100]} />
-          <meshBasicMaterial />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
       )}
 
@@ -52,12 +55,25 @@ export function LaserMeasure3D() {
         <>
           <Line points={[p1, p2]} color="#f59e0b" lineWidth={2.5} />
           <Html position={mid} center>
-            <div className="whitespace-nowrap rounded-md border border-amber-500/60 bg-slate-950/95 px-2.5 py-1.5 font-mono text-[11px] text-amber-300 shadow-lg">
-              <div className="font-bold">3D: {formatLength(distMm, displayUnit)}</div>
-              <div className="text-[10px] text-slate-400">
-                ΔX {formatLength(dxMm, displayUnit)} • ΔY {formatLength(dyMm, displayUnit)} • ΔZ{' '}
-                {formatLength(dzMm, displayUnit)}
+            <div className="flex items-start gap-2 whitespace-nowrap rounded-md border border-amber-500/60 bg-slate-950/95 px-2.5 py-1.5 font-mono text-[11px] text-amber-300 shadow-lg">
+              <div>
+                <div className="font-bold">3D: {formatLength(distMm, displayUnit)}</div>
+                <div className="text-[10px] text-slate-400">
+                  ΔX {formatLength(dxMm, displayUnit)} • ΔY {formatLength(dyMm, displayUnit)} • ΔZ{' '}
+                  {formatLength(dzMm, displayUnit)}
+                </div>
               </div>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClear();
+                }}
+                aria-label="Clear measurement"
+                title="Clear measurement"
+                className="rounded px-1 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                ×
+              </button>
             </div>
           </Html>
         </>

@@ -25,13 +25,27 @@ export function CameraRig() {
   }, [cameraMode, camera]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => keys.current.add(e.code);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      keys.current.add(e.code);
+    };
     const onKeyUp = (e: KeyboardEvent) => keys.current.delete(e.code);
+    const onBlur = () => keys.current.clear();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, []);
 

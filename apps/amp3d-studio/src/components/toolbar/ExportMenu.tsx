@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -21,7 +21,28 @@ function downloadBlob(blob: Blob, filename: string) {
 
 export function ExportMenu({ buildingRef }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const doc = useStudioStore((s) => s.document);
+  const viewLayout = useStudioStore((s) => s.viewLayout);
+  const canExportGlb = viewLayout !== '2d';
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   const exportJson = () => {
     const json = JSON.stringify(doc, null, 2);
@@ -106,38 +127,49 @@ export function ExportMenu({ buildingRef }: ExportMenuProps) {
   };
 
   return (
-    <div className="relative">
+    <div ref={menuRef} className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="flex items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
       >
-        <Download className="h-3.5 w-3.5" />
+        <Download className="h-3.5 w-3.5 shrink-0" />
         Export
       </button>
 
       {open && (
-        <div className="absolute right-0 z-40 mt-1.5 w-48 rounded-lg border border-slate-700 bg-slate-900 p-1 shadow-xl">
+        <div
+          role="menu"
+          className="absolute right-0 z-40 mt-1.5 w-60 rounded-lg border border-slate-700 bg-slate-900 p-1 shadow-xl"
+        >
           <button
+            role="menuitem"
             onClick={exportGlb}
-            className="block w-full rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+            disabled={!canExportGlb}
+            title={canExportGlb ? 'Export procedural 3D building mesh' : 'Switch to Split or 3D view to export .glb'}
+            className="block w-full whitespace-nowrap rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:text-slate-500 disabled:hover:bg-transparent"
           >
-            Export 3D Mesh (.glb)
+            Export 3D Mesh (.glb){!canExportGlb ? ' — requires 3D view' : ''}
           </button>
           <button
+            role="menuitem"
             onClick={exportJson}
-            className="block w-full rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+            className="block w-full whitespace-nowrap rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
           >
             Export Scene (.openschem.json)
           </button>
           <button
+            role="menuitem"
             onClick={exportDxf}
-            className="block w-full rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+            className="block w-full whitespace-nowrap rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
           >
             Export CAD (.dxf)
           </button>
           <button
+            role="menuitem"
             onClick={exportSvg}
-            className="block w-full rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+            className="block w-full whitespace-nowrap rounded px-3 py-1.5 text-left text-xs text-slate-200 hover:bg-slate-800"
           >
             Export Vector (.svg)
           </button>

@@ -1,13 +1,47 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Camera, FileCode2, Layers, Upload, X } from 'lucide-react';
+import { Camera, Cpu, FileCode2, Layers, Sparkles, Upload, Wifi, WifiOff, X } from 'lucide-react';
 import { OpenSchemDocumentSchema, type IngestProgress } from '@openschem/schema';
 import { useStudioStore } from '@/store/useStudioStore';
 import { savePointCloud } from '@/lib/pointCloudStore';
+import {
+  detectRuntimeCapabilities,
+  type RuntimeCapabilities,
+} from '@/lib/runtimeCapabilities';
 import type { IngestWorkerRequest, IngestWorkerResponse } from '@/workers/ingest.worker';
 
 type ImportMode = 'plan' | 'photo' | 'depth' | 'json';
+
+const SAMPLE_BY_MODE: Record<
+  ImportMode,
+  { url: string; filename: string; mime: string; label: string }
+> = {
+  plan: {
+    url: '/samples/sample-floorplan.png',
+    filename: 'sample-floorplan.png',
+    mime: 'image/png',
+    label: 'Load Sample 2D Floor Plan',
+  },
+  photo: {
+    url: '/samples/sample-room-photo.png',
+    filename: 'sample-room-photo.png',
+    mime: 'image/png',
+    label: 'Load Sample Room Photo',
+  },
+  depth: {
+    url: '/samples/sample-rgbd.json',
+    filename: 'sample-rgbd.json',
+    mime: 'application/json',
+    label: 'Load Sample RGB-D Capture',
+  },
+  json: {
+    url: '/samples/sample-loft.openschem.json',
+    filename: 'sample-loft.openschem.json',
+    mime: 'application/json',
+    label: 'Load Sample 3-Room Loft',
+  },
+};
 
 async function fileToImageData(file: File): Promise<{
   imageData: { width: number; height: number; data: Uint8ClampedArray };
@@ -51,15 +85,42 @@ export function ImportModal() {
   const [progress, setProgress] = useState<IngestProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [caps, setCaps] = useState<RuntimeCapabilities | null>(null);
   const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
+    if (open) {
+      void detectRuntimeCapabilities().then(setCaps);
+    }
+    if (open && !workerRef.current) {
+      workerRef.current = new Worker(
+        new URL('../../workers/ingest.worker.ts', import.meta.url),
+        { type: 'module' }
+      );
+    }
     if (!open && workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
       setProgress(null);
     }
+    if (!open) {
+      setError(null);
+      setWarnings([]);
+      setIsDragging(false);
+    }
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, setOpen]);
 
   useEffect(() => {
     return () => {
@@ -83,10 +144,11 @@ export function ImportModal() {
         return;
       }
 
-      workerRef.current?.terminate();
-      const worker = new Worker(new URL('../../workers/ingest.worker.ts', import.meta.url), {
-        type: 'module',
-      });
+      const worker =
+        workerRef.current ??
+        new Worker(new URL('../../workers/ingest.worker.ts', import.meta.url), {
+          type: 'module',
+        });
       workerRef.current = worker;
 
       worker.onerror = (ev) => {
@@ -105,11 +167,14 @@ export function ImportModal() {
             await savePointCloud(msg.document.reference.pointCloudBinaryKey, msg.pointCloud);
           }
           setDocument(msg.document, msg.pointCloud ?? null);
-          setWarnings(msg.warnings);
           setProgress(null);
           worker.terminate();
           if (workerRef.current === worker) workerRef.current = null;
-          setOpen(false);
+          if (msg.warnings.length > 0) {
+            setWarnings(msg.warnings);
+          } else {
+            setOpen(false);
+          }
         } else if (msg.type === 'error') {
           setError(msg.message);
           setProgress(null);
@@ -120,7 +185,30 @@ export function ImportModal() {
 
       if (mode === 'depth') {
         const text = await file.text();
-        const bundle = JSON.parse(text);
+        const rawBundle = JSON.parse(text) as {
+          floorYmm?: number;
+          frames: Array<{
+            width: number;
+            height: number;
+            depthMm: number[] | Uint16Array;
+            rgb?: number[] | Uint8ClampedArray;
+            intrinsics: [number, number, number, number];
+            poseMatrix4x4: number[];
+            poseTranslationInMeters?: boolean;
+          }>;
+        };
+        const bundle = {
+          ...rawBundle,
+          frames: rawBundle.frames.map(({ depthMm, rgb, ...rest }) => ({
+            ...rest,
+            depthMm: depthMm instanceof Uint16Array ? depthMm : new Uint16Array(depthMm),
+            ...(rgb
+              ? {
+                  rgb: rgb instanceof Uint8ClampedArray ? rgb : new Uint8ClampedArray(rgb),
+                }
+              : {}),
+          })),
+        };
         const req: IngestWorkerRequest = {
           type: 'depth',
           bundle,
@@ -155,14 +243,26 @@ export function ImportModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !progress) {
+          setOpen(false);
+        }
+      }}
+    >
       <div className="w-full max-w-lg rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-100">
+          <h2 id="import-modal-title" className="text-base font-semibold text-slate-100">
             Import Space into OpenSchem
           </h2>
           <button
             onClick={() => setOpen(false)}
+            aria-label="Close import dialog"
+            title="Close (Esc)"
             className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
           >
             <X className="h-4 w-4" />
@@ -183,6 +283,7 @@ export function ImportModal() {
               <button
                 key={item.id}
                 onClick={() => setMode(item.id as ImportMode)}
+                aria-pressed={active}
                 className={`flex flex-col items-center gap-1.5 rounded-lg border p-2.5 transition ${
                   active
                     ? 'border-sky-500 bg-sky-500/15 text-sky-300'
@@ -197,10 +298,38 @@ export function ImportModal() {
         </div>
 
         {/* Dropzone */}
-        <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-700 bg-slate-950/50 p-8 text-center transition hover:border-sky-500/70">
+        <label
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(true);
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) void handleFile(file);
+          }}
+          className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-8 text-center transition ${
+            isDragging
+              ? 'border-sky-400 bg-sky-500/10'
+              : 'border-slate-700 bg-slate-950/50 hover:border-sky-500/70'
+          }`}
+        >
           <Upload className="mb-2 h-7 w-7 text-sky-400" />
           <span className="text-sm font-medium text-slate-200">
-            Click to choose a file or drop here
+            {isDragging ? 'Drop file to import' : 'Click to choose a file or drop here'}
           </span>
           <span className="mt-1 text-xs text-slate-400">
             {mode === 'plan' && 'PNG / JPG / WebP blueprint (100% client-side OpenCV + WebGPU ONNX)'}
@@ -224,6 +353,61 @@ export function ImportModal() {
           />
         </label>
 
+        {/* One-Click Sample Fixture Loader */}
+        <div className="mt-3 flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+          <span className="text-xs text-slate-400">Want to try this pipeline right away?</span>
+          <button
+            type="button"
+            disabled={Boolean(progress)}
+            onClick={async () => {
+              const sample = SAMPLE_BY_MODE[mode];
+              try {
+                setError(null);
+                const res = await fetch(sample.url);
+                if (!res.ok) throw new Error(`Failed to fetch ${sample.filename}`);
+                const blob = await res.blob();
+                const file = new File([blob], sample.filename, { type: sample.mime });
+                await handleFile(file);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to load sample');
+              }
+            }}
+            className="flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20 disabled:opacity-40"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {SAMPLE_BY_MODE[mode].label}
+          </button>
+        </div>
+
+        {/* Client-Side Runtime & Offline Model Status */}
+        {caps && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800/80 bg-slate-950/40 px-3 py-1.5 text-[11px] text-slate-400">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 font-mono text-sky-300">
+                <Cpu className="h-3 w-3" />
+                {caps.accelerator === 'webgpu' ? 'WebGPU' : 'WASM CPU'}
+              </span>
+              <span className="text-slate-600">•</span>
+              <span>
+                Plan AI:{' '}
+                {caps.planModelStatus === 'cached'
+                  ? 'ONNX Cached'
+                  : caps.planModelStatus === 'local'
+                    ? 'ONNX Ready'
+                    : 'OpenCV Fallback'}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1 ${
+                caps.online ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              {caps.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+              {caps.online ? 'Zero-API Local' : 'Offline Ready'}
+            </span>
+          </div>
+        )}
+
         {progress && (
           <div className="mt-4 space-y-1.5">
             <div className="flex justify-between text-xs text-slate-300">
@@ -246,10 +430,17 @@ export function ImportModal() {
         )}
 
         {warnings.length > 0 && (
-          <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          <div className="mt-3 space-y-2 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            <div className="font-medium text-amber-200">Imported with warnings:</div>
             {warnings.map((w, i) => (
-              <div key={i}>{w}</div>
+              <div key={i}>• {w}</div>
             ))}
+            <button
+              onClick={() => setOpen(false)}
+              className="mt-1 rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-500"
+            >
+              Continue to Studio
+            </button>
           </div>
         )}
       </div>
