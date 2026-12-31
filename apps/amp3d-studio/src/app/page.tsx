@@ -109,6 +109,8 @@ export default function Amp3DStudioPage() {
   // Global keyboard shortcuts (Undo/Redo, Delete, Tool hotkeys)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!useStudioStore.getState().isHydrated) return;
+
       if (e.key === 'Escape') {
         useStudioStore.getState().setActiveTool('select');
         useStudioStore.getState().setSelection(null);
@@ -182,7 +184,8 @@ export default function Amp3DStudioPage() {
 
           <button
             onClick={() => setProjectsDrawerOpen(true)}
-            className="flex max-w-[180px] items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-white"
+            disabled={!isHydrated}
+            className="flex max-w-[180px] items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:border-slate-700 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             title="Open saved projects"
           >
             <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
@@ -295,7 +298,8 @@ export default function Amp3DStudioPage() {
 
           <button
             onClick={() => setImportModalOpen(true)}
-            className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+            disabled={!isHydrated}
+            className="flex items-center gap-1.5 whitespace-nowrap rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5 shrink-0" />
             Import
@@ -306,7 +310,11 @@ export default function Amp3DStudioPage() {
       </header>
 
       {/* Main Studio Body: Dedicated Left Tool Rail + Catalog + Viewport(s) + Right Inspector */}
-      <main className="flex min-h-0 flex-1">
+      <main
+        className={`flex min-h-0 flex-1 ${
+          !isHydrated ? 'pointer-events-none opacity-60' : ''
+        }`}
+      >
         <ToolRail />
         <FixtureCatalogDrawer />
 
