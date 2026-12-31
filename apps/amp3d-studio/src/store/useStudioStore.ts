@@ -21,7 +21,7 @@ import {
   setLastActiveProjectId,
   type SavedProject,
 } from '@/lib/projectStore';
-import { deletePointCloud, loadPointCloud } from '@/lib/pointCloudStore';
+import { deletePointCloud, loadPointCloud, savePointCloud } from '@/lib/pointCloudStore';
 
 function recomputeRoomsPreservingNames(
   doc: OpenSchemDocument,
@@ -235,7 +235,7 @@ export interface StudioState {
   updateFixture: (fixtureId: string, patch: Partial<Omit<OpenSchemFixture, 'id'>>) => void;
   deleteFixture: (fixtureId: string) => void;
   hydrateFromStorage: () => Promise<void>;
-  persistCurrentDocument: () => Promise<void>;
+  persistCurrentDocument: () => Promise<boolean>;
   createNewProject: (template?: 'blank' | 'starter', name?: string) => Promise<void>;
   openProject: (id: string) => Promise<void>;
   duplicateProject: (id: string) => Promise<void>;
@@ -393,7 +393,11 @@ export const useStudioStore = create<StudioState>()(
             (lastId ? projects.find((p) => p.id === lastId) : undefined) ?? projects[0]!;
           let pc: Float32Array | null = null;
           if (active.document.reference?.pointCloudBinaryKey) {
-            pc = await loadPointCloud(active.document.reference.pointCloudBinaryKey);
+            try {
+              pc = await loadPointCloud(active.document.reference.pointCloudBinaryKey);
+            } catch {
+              pc = null;
+            }
           }
 
           setLastActiveProjectId(active.id);
@@ -407,7 +411,7 @@ export const useStudioStore = create<StudioState>()(
           });
           useStudioStore.temporal.getState().clear();
         } catch {
-          set({ isHydrated: true });
+          // Keep isHydrated false so autosave cannot overwrite persisted work with defaults
         }
       },
 
@@ -419,12 +423,17 @@ export const useStudioStore = create<StudioState>()(
           setLastActiveProjectId(doc.id);
           const projects = await listProjects();
           set({ projects, saveStatus: 'saved' });
+          return true;
         } catch {
           set({ saveStatus: 'idle' });
+          return false;
         }
       },
 
       createNewProject: async (template = 'blank', name) => {
+        const flushed = await get().persistCurrentDocument();
+        if (!flushed) return;
+
         const id = `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
         const doc =
           template === 'starter'
@@ -454,11 +463,18 @@ export const useStudioStore = create<StudioState>()(
       },
 
       openProject: async (id) => {
+        const flushed = await get().persistCurrentDocument();
+        if (!flushed) return;
+
         const saved = await getProject(id);
         if (!saved) return;
         let pc: Float32Array | null = null;
         if (saved.document.reference?.pointCloudBinaryKey) {
-          pc = await loadPointCloud(saved.document.reference.pointCloudBinaryKey);
+          try {
+            pc = await loadPointCloud(saved.document.reference.pointCloudBinaryKey);
+          } catch {
+            pc = null;
+          }
         }
         setLastActiveProjectId(saved.id);
         set({
@@ -472,8 +488,12 @@ export const useStudioStore = create<StudioState>()(
       },
 
       duplicateProject: async (id) => {
-        const saved = await getProject(id);
-        const sourceDoc = saved?.document ?? (get().document.id === id ? get().document : null);
+        const flushed = await get().persistCurrentDocument();
+        if (!flushed) return;
+
+        const liveDoc = get().document;
+        const saved = liveDoc.id === id ? null : await getProject(id);
+        const sourceDoc = liveDoc.id === id ? liveDoc : saved?.document ?? null;
         if (!sourceDoc) return;
 
         const newId = `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -483,11 +503,31 @@ export const useStudioStore = create<StudioState>()(
           name: `${sourceDoc.name} (Copy)`,
         };
 
+        let copiedCloud: Float32Array | null = null;
+        if (cloned.reference?.pointCloudBinaryKey) {
+          const sourceKey = cloned.reference.pointCloudBinaryKey;
+          const newCloudKey = `pc_${newId}`;
+          try {
+            const existingCloud =
+              liveDoc.id === id && get().ghostPointCloud
+                ? get().ghostPointCloud
+                : await loadPointCloud(sourceKey);
+            if (existingCloud) {
+              copiedCloud = existingCloud;
+              await savePointCloud(newCloudKey, existingCloud);
+              cloned.reference.pointCloudBinaryKey = newCloudKey;
+            }
+          } catch {
+            // Keep existing key if copying fails; deleteProjectById checks shared references
+          }
+        }
+
         await saveProject(cloned);
         setLastActiveProjectId(cloned.id);
         const projects = await listProjects();
         set({
           document: cloned,
+          ghostPointCloud: copiedCloud,
           selection: null,
           projects,
           saveStatus: 'saved',
@@ -515,11 +555,15 @@ export const useStudioStore = create<StudioState>()(
 
       deleteProjectById: async (id) => {
         const saved = await getProject(id);
-        if (saved?.document.reference?.pointCloudBinaryKey) {
-          await deletePointCloud(saved.document.reference.pointCloudBinaryKey);
-        }
+        const cloudKey = saved?.document.reference?.pointCloudBinaryKey;
         await deleteProject(id);
         let projects = await listProjects();
+        if (
+          cloudKey &&
+          !projects.some((p) => p.document.reference?.pointCloudBinaryKey === cloudKey)
+        ) {
+          await deletePointCloud(cloudKey);
+        }
 
         if (get().document.id === id) {
           if (projects.length > 0) {
@@ -835,6 +879,7 @@ export const useStudioStore = create<StudioState>()(
     }),
     {
       partialize: (state) => ({ document: state.document }),
+      equality: (pastState, currentState) => pastState.document === currentState.document,
       limit: 50,
     }
   )

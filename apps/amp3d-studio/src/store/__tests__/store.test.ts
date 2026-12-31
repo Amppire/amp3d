@@ -37,4 +37,31 @@ describe('useStudioStore', () => {
     const names = Object.values(useStudioStore.getState().document.rooms).map((r) => r.name);
     expect(names).toContain('Custom Kitchen');
   });
+
+  it('excludes saveStatus updates from undo history and preserves redo stack', async () => {
+    useStudioStore.temporal.getState().clear();
+    useStudioStore.getState().setWallLength('w1', 4500);
+    expect(useStudioStore.temporal.getState().pastStates.length).toBe(1);
+
+    useStudioStore.temporal.getState().undo();
+    expect(useStudioStore.temporal.getState().futureStates.length).toBe(1);
+
+    await useStudioStore.getState().persistCurrentDocument();
+    expect(useStudioStore.temporal.getState().pastStates.length).toBe(0);
+    expect(useStudioStore.temporal.getState().futureStates.length).toBe(1);
+  });
+
+  it('flushes outgoing live edits and clones live document on duplicateProject', async () => {
+    const originalId = useStudioStore.getState().document.id;
+    const firstRoom = Object.values(useStudioStore.getState().document.rooms)[0]!;
+    useStudioStore.getState().renameRoom(firstRoom.id, 'Unsaved Live Room');
+
+    await useStudioStore.getState().duplicateProject(originalId);
+    const copyDoc = useStudioStore.getState().document;
+    expect(copyDoc.id).not.toBe(originalId);
+    expect(copyDoc.rooms[firstRoom.id]?.name).toBe('Unsaved Live Room');
+
+    await useStudioStore.getState().openProject(originalId);
+    expect(useStudioStore.getState().document.rooms[firstRoom.id]?.name).toBe('Unsaved Live Room');
+  });
 });
